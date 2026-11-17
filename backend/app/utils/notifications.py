@@ -6,7 +6,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Mapping, MutableMapping, Optional
+from typing import Mapping, Optional
 
 import httpx
 from sqlalchemy import func
@@ -1000,107 +1000,6 @@ def account_status_messages(
         current_message = f"🤖 Codex Proxy account status · {normalized_scope} (continued)\n\n{block}"
     messages.append(current_message)
     return messages
-
-
-def _telegram_updates(channel: NotificationChannelDb, offset: int) -> list[dict[str, object]]:
-    if not channel.secret_enc:
-        return []
-    body = _telegram_post(
-        crypto.decrypt(channel.secret_enc),
-        "getUpdates",
-        {"offset": offset, "timeout": 0, "allowed_updates": ["message"]},
-    )
-    result = body.get("result")
-    return [update for update in result if isinstance(update, dict)] if isinstance(result, list) else []
-
-
-def _register_telegram_commands(channel: NotificationChannelDb) -> None:
-    if not channel.secret_enc:
-        return
-    _telegram_post(
-        crypto.decrypt(channel.secret_enc),
-        "setMyCommands",
-        {
-            "commands": [
-                {
-                    "command": TELEGRAM_STATUS_COMMAND,
-                    "description": "Account status: /codex status usable",
-                }
-            ]
-        },
-    )
-
-
-def poll_telegram_commands_once(db: Session, offsets: MutableMapping[str, int]) -> int:
-    """Poll enabled Telegram destinations once and answer recognized status commands."""
-    channels = (
-        db.query(NotificationChannelDb)
-        .filter(NotificationChannelDb.channel_type == TELEGRAM_CHANNEL_TYPE, NotificationChannelDb.enabled.is_(True))
-        .all()
-    )
-    handled = 0
-    for channel in channels:
-        if not channel.secret_enc or not channel.destination:
-            continue
-        channel_key = str(channel.id)
-        if channel_key not in offsets:
-            # Register the slash command and discard pre-startup backlog. This
-            # prevents a worker restart from replaying an old status request.
-            try:
-                _register_telegram_commands(channel)
-            except Exception:  # noqa: BLE001
-                # Command discovery is convenient but not required for parsing
-                # manually entered commands. Keep polling if registration fails.
-                logger.warning("Telegram command registration failed: %s", channel.id)
-            initial = _telegram_updates(channel, -1)
-            offsets[channel_key] = max((int(update.get("update_id", -1)) for update in initial), default=-1) + 1
-            continue
-
-        updates = _telegram_updates(channel, offsets[channel_key])
-        for update in updates:
-            update_id = int(update.get("update_id", offsets[channel_key]))
-            offsets[channel_key] = max(offsets[channel_key], update_id + 1)
-            message = update.get("message")
-            if not isinstance(message, dict):
-                continue
-            chat = message.get("chat")
-            if not isinstance(chat, dict) or str(chat.get("id")) != str(channel.destination):
-                continue
-            incoming_thread = message.get("message_thread_id")
-            if channel.thread_id is not None and incoming_thread != channel.thread_id:
-                continue
-            text = message.get("text")
-            if not isinstance(text, str):
-                continue
-            match = _STATUS_COMMAND.fullmatch(text)
-            starts_like_command = re.match(
-                r"^\s*/codex(?:@[a-z0-9_]+)?\b",
-                text,
-                re.IGNORECASE,
-            )
-            if match is None and starts_like_command is None:
-                continue
-            reply_to = message.get("message_id")
-            reply_id = int(reply_to) if isinstance(reply_to, int) else None
-            topic_id = int(incoming_thread) if isinstance(incoming_thread, int) else None
-            if match is None:
-                replies = ["Usage: /codex status all|usable|available"]
-            else:
-                scope = (match.group(1) or "usable").lower()
-                replies = account_status_messages(
-                    db,
-                    scope,
-                    channel.timezone or DEFAULT_NOTIFICATION_TIMEZONE,
-                )
-            for reply in replies:
-                send_telegram(
-                    channel,
-                    reply,
-                    reply_to_message_id=reply_id,
-                    message_thread_id=topic_id,
-                )
-            handled += 1
-    return handled
 
 
 def deliver_pending_once(db: Session) -> bool:

@@ -41,6 +41,12 @@ const NAV: NavItem[] = [
     },
     { href: "/users", label: "Users", icon: <Users {...ICON} />, permission: "proxy_users:read" },
     {
+        href: "/widgets",
+        label: "Widgets",
+        icon: <LayoutDashboard {...ICON} />,
+        permission: "accounts:read",
+    },
+    {
         href: "/notifications",
         label: "Notifications",
         icon: <BellRing {...ICON} />,

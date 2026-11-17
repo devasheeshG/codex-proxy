@@ -109,6 +109,8 @@ def required_permission(path: str, method: str) -> str | None:
         if method == "DELETE":
             return "fallbacks:delete"
         return "fallbacks:write"
+    if normalized.startswith("/widgets"):
+        return "accounts:read"
     if normalized.startswith("/notifications"):
         return "notifications:read" if method == "GET" else "notifications:write"
     return "dashboard:unmapped"

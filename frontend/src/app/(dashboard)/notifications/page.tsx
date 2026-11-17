@@ -671,22 +671,6 @@ export default function NotificationsPage() {
                             ) : null}
                         </div>
                     </Card>
-                    <div className="border-ink-700 bg-ink-900/60 text-fog-400 rounded-lg border px-4 py-3 text-xs leading-relaxed">
-                        Bot tokens are encrypted before storage and are never returned to this page.
-                        Delivery failures never interrupt proxy traffic.
-                    </div>
-                    <div className="border-ink-700 bg-ink-900/60 rounded-lg border px-4 py-3">
-                        <div className="text-fog-200 text-[11px] font-semibold tracking-wider uppercase">
-                            Telegram bot command
-                        </div>
-                        <code className="text-brand-300 mt-2 block text-xs">
-                            /codex status usable
-                        </code>
-                        <p className="text-fog-400 mt-2 text-[11px] leading-relaxed">
-                            Replace <code>usable</code> with <code>available</code> or{" "}
-                            <code>all</code>. Replies are restricted to the saved chat and topic.
-                        </p>
-                    </div>
                 </div>
 
                 <div className="space-y-7">
