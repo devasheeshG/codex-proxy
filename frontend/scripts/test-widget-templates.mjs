@@ -21,16 +21,15 @@ function data(mode) {
         available_accounts: 8,
         authenticated_accounts: 24,
         total_accounts: 26,
-        account:
-            mode === "empty"
-                ? null
-                : {
-                      five_hour_used_pct: mode === "unknown" ? null : 0.42,
-                      weekly_used_pct: mode === "unknown" ? null : 0.68,
-                      five_hour_reset_at: new Date(
-                          Date.now() + (mode === "reset-due" ? -1000 : 60000),
-                      ).toISOString(),
-                  },
+        five_hour_used_pct: ["unknown", "empty"].includes(mode) ? null : 0.42,
+        weekly_used_pct: ["unknown", "empty"].includes(mode) ? null : 0.68,
+        five_hour_reset_at: ["unknown", "empty"].includes(mode)
+            ? null
+            : new Date(Date.now() + (mode === "reset-due" ? -1000 : 60000)).toISOString(),
+        weekly_reset_at: ["unknown", "empty"].includes(mode)
+            ? null
+            : new Date(Date.now() + (mode === "reset-due" ? -1000 : 86400000)).toISOString(),
+        reset_credits_available: mode === "empty" ? 0 : 16,
     };
 }
 async function testIphone(mode) {
@@ -72,6 +71,8 @@ async function testIphone(mode) {
     }
     const script = source("iphone.js");
     assert(!script.includes("widgetParameter"));
+    assert(!script.includes("DrawContext"));
+    assert(script.includes("Weekly limit") && script.includes("Reset credits"));
     await new AsyncFunction(
         "ListWidget",
         "Color",
@@ -103,10 +104,11 @@ async function testIphone(mode) {
     if (["expired", "offline"].includes(mode)) assert(values.includes("Unable to refresh"));
     else {
         assert(values.includes("8 avail · 24 auth · 26 total"));
-        if (mode === "empty") assert(values.includes("No accounts in pool"));
-        if (mode === "normal") assert(values.includes("42%") && values.includes("68%"));
+        if (mode === "empty") assert(values.includes("—") && values.includes("0"));
+        if (mode === "normal")
+            assert(values.includes("42.0%") && values.includes("68.0%") && values.includes("16"));
         if (mode === "unknown") assert(values.includes("—"));
-        if (mode === "reset-due") assert(values.includes("Awaiting refresh"));
+        if (mode === "reset-due") assert(values.includes("Reset unknown"));
     }
 }
 async function testNative(mode) {
@@ -138,9 +140,9 @@ async function testNative(mode) {
     else {
         assert(output.includes("8 avail · 24 auth · 26 total"));
         if (mode === "normal") assert(output.includes('"tag":"date"'));
-        if (mode === "empty") assert(output.includes("No accounts in pool"));
+        if (mode === "empty") assert(output.includes("—"));
         if (mode === "unknown") assert(output.includes("—"));
-        if (mode === "reset-due") assert(output.includes("Awaiting refresh"));
+        if (mode === "reset-due") assert(output.includes("Reset unknown"));
     }
 }
 (async () => {

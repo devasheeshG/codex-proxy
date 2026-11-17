@@ -76,3 +76,60 @@ def test_widget_summary_empty_pool(client, admin_headers):
     assert data["authenticated_accounts"] == data["available_accounts"] == data["total_accounts"] == 0
     lines = client.get("/api/v1/widgets/rainmeter", headers=headers).text.splitlines()
     assert lines[:6] == ["Unknown", "Unknown", "0", "0", "0", "0"]
+
+
+def test_widget_pool_averages_exclude_disabled_unauthenticated_and_unknown(client, admin_headers, seed_account):
+    from app.utils.models.api import AccountStatus, ProviderHealth
+    from app.utils.postgres import AccountDb
+    from app.utils.postgres.base import SessionFactory
+
+    ids = [seed_account(f"average-{i}") for i in range(5)]
+    future = datetime.now(timezone.utc) + timedelta(hours=1)
+    with SessionFactory() as db:
+        rows = [db.query(AccountDb).filter(AccountDb.id == account_id).one() for account_id in ids]
+        for row, value in zip(rows, [0.2, 0.6, 1.0, 1.0, None], strict=True):
+            row.provider_health = ProviderHealth.HEALTHY
+            row.five_hour_used_pct = value
+            row.weekly_used_pct = value
+            row.five_hour_reset_at = future
+            row.weekly_reset_at = future + timedelta(days=1)
+            if hasattr(row, "reset_credits_available"):
+                row.reset_credits_available = 2
+        rows[2].status = AccountStatus.DISABLED
+        rows[3].provider_health = ProviderHealth.REAUTH_REQUIRED
+        rows[1].five_hour_reset_at = future + timedelta(hours=2)
+        db.commit()
+    token = client.post("/api/v1/widgets/token", headers=admin_headers).json()["token"]
+    headers = {"Authorization": "Bearer " + token}
+    data = client.get("/api/v1/widgets/summary", headers=headers).json()
+    assert data["five_hour_used_pct"] == 0.4
+    assert data["weekly_used_pct"] == 0.4
+    assert datetime.fromisoformat(data["five_hour_reset_at"]) == future
+    assert datetime.fromisoformat(data["weekly_reset_at"]) == future + timedelta(days=1)
+    assert data["reset_credits_available"] == 6
+    lines = client.get("/api/v1/widgets/rainmeter?layout=wide", headers=headers).text.splitlines()
+    assert len(lines) == 9
+    assert lines[:2] == ["40.0%", "40.0%"]
+    assert lines[8] == str(6)
+
+
+def test_widget_unknown_usage_and_past_resets_are_not_advertised(client, admin_headers, seed_account):
+    from app.utils.models.api import ProviderHealth
+    from app.utils.postgres import AccountDb
+    from app.utils.postgres.base import SessionFactory
+
+    account_id = seed_account("stale-widget")
+    with SessionFactory() as db:
+        row = db.query(AccountDb).filter(AccountDb.id == account_id).one()
+        row.provider_health = ProviderHealth.HEALTHY
+        row.five_hour_used_pct = None
+        row.weekly_used_pct = 0.0
+        row.five_hour_reset_at = datetime.now(timezone.utc) + timedelta(hours=1)
+        row.weekly_reset_at = datetime.now(timezone.utc) - timedelta(hours=1)
+        db.commit()
+    token = client.post("/api/v1/widgets/token", headers=admin_headers).json()["token"]
+    data = client.get("/api/v1/widgets/summary", headers={"Authorization": "Bearer " + token}).json()
+    assert data["five_hour_used_pct"] is None
+    assert data["weekly_used_pct"] == 0.0
+    assert data["five_hour_reset_at"] is None
+    assert data["weekly_reset_at"] is None

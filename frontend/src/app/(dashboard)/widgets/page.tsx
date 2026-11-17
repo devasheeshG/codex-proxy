@@ -86,10 +86,10 @@ export default function WidgetsPage() {
             const code = (await template.text())
                 .replaceAll("__ENDPOINT__", JSON.stringify(endpoint.href))
                 .replaceAll("__TOKEN__", JSON.stringify(token))
-                .replaceAll("__TITLE__", JSON.stringify("Codex Proxy"))
-                .replaceAll("__URL__", endpoint.href.replace(/summary$/, "rainmeter"))
+                .replaceAll("__TITLE__", JSON.stringify("CODEX PROXY"))
+                .replaceAll("__URL__", endpoint.href.replace(/summary$/, "rainmeter?layout=wide"))
                 .replaceAll("__CREDENTIAL__", token)
-                .replaceAll("__LABEL__", "Codex Proxy");
+                .replaceAll("__LABEL__", "CODEX PROXY");
             setScript(code);
             if (native)
                 setManifest(
@@ -128,50 +128,60 @@ export default function WidgetsPage() {
             <section aria-label="Wide widget layout preview" className="space-y-3">
                 <div className="flex items-center justify-between">
                     <h2 className="text-fog-200 font-semibold">Wide widget</h2>
-                    <span className="text-fog-400 text-xs">Medium size · illustrative data</span>
+                    <span className="text-fog-400 text-xs">338 × 158 pt · illustrative data</span>
                 </div>
-                <div className="mx-auto max-w-lg rounded-[26px] border border-[#35463d] bg-[#101916] p-5 text-[#edf7f1] shadow-lg">
-                    <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold tracking-wide">Codex Proxy</span>
-                        <span className="text-[#a2b7ac]">Usage</span>
+                <div
+                    className="mx-auto h-[158px] w-[338px] max-w-full overflow-hidden rounded-[22px] border border-[#38383a] bg-[#1c1c1e] px-4 py-[14px] text-[#f5f5f7]"
+                    aria-label="338 by 158 point medium widget preview"
+                >
+                    <div className="mb-[14px] text-[11px] font-semibold tracking-wide">
+                        CODEX PROXY
                     </div>
-                    <div className="mt-4 grid grid-cols-2 gap-7">
+                    <div className="grid grid-cols-[1fr_1fr_0.8fr]">
                         {[
-                            { label: "5-HOUR USED", value: 42, color: "#72deb2" },
-                            { label: "WEEKLY USED", value: 68, color: "#a8b8ff" },
-                        ].map((metric) => (
-                            <div key={metric.label}>
-                                <p className="text-[10px] tracking-wide text-[#a2b7ac]">
-                                    {metric.label}
-                                </p>
-                                <p className="mt-1 text-3xl font-semibold tracking-tight">
-                                    {metric.value}
-                                    <span className="ml-0.5 text-base text-[#a2b7ac]">%</span>
-                                </p>
-                                <div className="mt-2 h-1 overflow-hidden rounded-full bg-[#293c33]">
-                                    <div
-                                        style={{
-                                            width: `${metric.value}%`,
-                                            backgroundColor: metric.color,
-                                        }}
-                                        className="h-full rounded-full"
-                                    />
+                            {
+                                label: "5-hour limit",
+                                value: "60.7",
+                                unit: "%",
+                                detail: "Reset in 28m",
+                            },
+                            {
+                                label: "Weekly limit",
+                                value: "55.2",
+                                unit: "%",
+                                detail: "Reset in 1d 13h",
+                            },
+                            { label: "Reset credits", value: "16", unit: "", detail: "Available" },
+                        ].map((item, i) => (
+                            <div
+                                key={item.label}
+                                className={`${i ? "border-l border-[#38383a] pl-[10px]" : ""} ${i < 2 ? "pr-[10px]" : ""}`}
+                            >
+                                <div className="text-[10px] whitespace-nowrap text-[#98989f]">
+                                    {item.label}
+                                </div>
+                                <div className="my-[6px] text-[27px] leading-[1.2] font-semibold tracking-tight">
+                                    {item.value}
+                                    <span className="text-[15px]">{item.unit}</span>
+                                </div>
+                                <div className="text-[9px] whitespace-nowrap text-[#98989f]">
+                                    {item.detail}
                                 </div>
                             </div>
                         ))}
                     </div>
-                    <div className="mt-4 flex items-center justify-between gap-2 text-[10px]">
-                        <span className="text-[#a2b7ac]">
-                            Reset <span className="ml-1 font-mono text-[#72deb2]">02:34:18</span>
-                        </span>
-                        <span className="text-[#a2b7ac]">8 avail · 24 auth · 26 total</span>
+                    <div className="mt-[13px] flex justify-between gap-1 border-t border-[#38383a] pt-[9px] text-[8px] whitespace-nowrap text-[#98989f]">
+                        <span>8 avail · 24 auth · 26 total</span>
+                        <span>Updated 2m ago</span>
                     </div>
                 </div>
                 <p className="text-fog-400 text-xs">
                     Available = usable for traffic. Authenticated matches the dashboard’s
                     authenticated accounts filter, including manual overrides. Total includes every
-                    pooled account. Usage shows the first usable account by priority, or the first
-                    account when none is usable.
+                    pooled account. Percentages show average consumed usage across enabled,
+                    authenticated accounts with known usage. Each countdown is the earliest future
+                    reset among those accounts, not a reset of the entire pool. Reset credits are
+                    summed across those enabled, authenticated accounts.
                 </p>
             </section>
             <section className="border-ink-700 bg-ink-900 space-y-5 rounded-xl border p-6">
