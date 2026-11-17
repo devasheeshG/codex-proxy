@@ -41,13 +41,9 @@ try {
                 {__TITLE__}
             </text>
             <hstack spacing="10">
-                {metric(
-                    "5-hour consumed",
-                    percent(data.five_hour_used_pct),
-                    data.five_hour_reset_at,
-                )}
+                {metric("5-hour", percent(data.five_hour_used_pct), data.five_hour_reset_at)}
                 <rect frame="1,60" color="#38383a" />
-                {metric("Weekly consumed", percent(data.weekly_used_pct), data.weekly_reset_at)}
+                {metric("weekly", percent(data.weekly_used_pct), data.weekly_reset_at)}
                 <rect frame="1,60" color="#38383a" />
                 {metric("Limit resets", String(data.reset_credits_available))}
             </hstack>

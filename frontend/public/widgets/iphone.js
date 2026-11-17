@@ -45,13 +45,13 @@ try {
     if (request.response.statusCode !== 200) throw new Error("Reconnect in Widgets");
     const percent = (value) => (value == null ? "—" : `${(value * 100).toFixed(1)}%`);
     const row = widget.addStack();
-    metric(row, "5-hour consumed", percent(data.five_hour_used_pct), data.five_hour_reset_at, 96);
+    metric(row, "5-hour", percent(data.five_hour_used_pct), data.five_hour_reset_at, 96);
     row.addSpacer(10);
     const dividerOne = row.addStack();
     dividerOne.size = new Size(1, 78);
     dividerOne.backgroundColor = new Color("38383a");
     row.addSpacer(10);
-    metric(row, "Weekly consumed", percent(data.weekly_used_pct), data.weekly_reset_at, 96);
+    metric(row, "weekly", percent(data.weekly_used_pct), data.weekly_reset_at, 96);
     row.addSpacer(10);
     const dividerTwo = row.addStack();
     dividerTwo.size = new Size(1, 78);

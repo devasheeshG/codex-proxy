@@ -140,13 +140,13 @@ export default function WidgetsPage() {
                     <div className="grid grid-cols-[1fr_1fr_0.8fr]">
                         {[
                             {
-                                label: "5-hour consumed",
+                                label: "5-hour",
                                 value: "60.7",
                                 unit: "%",
                                 detail: "28m to reset",
                             },
                             {
-                                label: "Weekly consumed",
+                                label: "weekly",
                                 value: "55.2",
                                 unit: "%",
                                 detail: "1d 13h to reset",

@@ -85,7 +85,7 @@ async function testIphone(mode) {
     const script = source("iphone.js");
     assert(!script.includes("widgetParameter"));
     assert(!script.includes("DrawContext"));
-    assert(script.includes("Weekly consumed") && script.includes("Limit resets"));
+    assert(script.includes("weekly") && script.includes("Limit resets"));
     await new AsyncFunction(
         "ListWidget",
         "Color",
