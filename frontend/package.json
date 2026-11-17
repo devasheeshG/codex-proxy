@@ -8,7 +8,8 @@
         "start": "next start",
         "lint": "eslint .",
         "format": "prettier --write .",
-        "format:check": "prettier --check ."
+        "format:check": "prettier --check .",
+        "test:widgets": "node scripts/test-widget-templates.mjs"
     },
     "dependencies": {
         "lucide-react": "^1.21.0",

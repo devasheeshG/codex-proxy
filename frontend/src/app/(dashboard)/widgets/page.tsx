@@ -1,15 +1,69 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { API_BASE_URL, getToken } from "@/lib/api";
 
+type Platform = "iphone" | "mac" | "windows" | "android";
+const platforms: { id: Platform; label: string; app: string }[] = [
+    { id: "iphone", label: "iPhone", app: "Scriptable" },
+    { id: "mac", label: "Mac / MacBook", app: "ScriptWidget" },
+    { id: "windows", label: "Windows", app: "Rainmeter" },
+    { id: "android", label: "Android", app: "ScriptWidget" },
+];
+
+function CopyCode({ value, label }: { value: string; label: string }) {
+    const field = useRef<HTMLTextAreaElement>(null);
+    const [message, setMessage] = useState("");
+    async function copy() {
+        try {
+            await navigator.clipboard.writeText(value);
+            setMessage("Copied to clipboard.");
+        } catch {
+            field.current?.focus();
+            field.current?.select();
+            setMessage("Clipboard access unavailable. The code is selected; copy it manually.");
+        }
+    }
+    return (
+        <div className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+                <span className="text-fog-300 text-sm">{label}</span>
+                <button
+                    onClick={copy}
+                    className="bg-brand-500 text-ink-950 rounded-lg px-4 py-2 text-sm font-semibold"
+                >
+                    {label === "widget.json" ? "Copy configuration" : "Copy script"}
+                </button>
+            </div>
+            <textarea
+                key={value}
+                ref={field}
+                aria-label={label}
+                readOnly
+                spellCheck={false}
+                value={value}
+                className="border-ink-700 bg-ink-950 text-fog-200 h-80 w-full rounded-xl border p-4 font-mono text-xs leading-6"
+            />
+            <p role="status" className="text-fog-400 min-h-5 text-xs">
+                {message}
+            </p>
+        </div>
+    );
+}
+
 export default function WidgetsPage() {
+    const [platform, setPlatform] = useState<Platform>("iphone");
     const [script, setScript] = useState("");
+    const [manifest, setManifest] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
+    const selected = platforms.find((item) => item.id === platform)!;
+    const native = platform === "mac" || platform === "android";
     async function generate() {
         setBusy(true);
         setError("");
+        setScript("");
+        setManifest("");
         try {
             const response = await fetch(`${API_BASE_URL}/v1/widgets/token`, {
                 method: "POST",
@@ -20,19 +74,42 @@ export default function WidgetsPage() {
                     "Unable to create widget token. Check your session and account permissions.",
                 );
             const { token } = await response.json();
-            const endpoint = new URL(`${API_BASE_URL}/v1/widgets/snapshot`, window.location.origin)
-                .href;
-            const snapshot = await fetch(endpoint, {
-                headers: { Authorization: `Bearer ${token}` },
-            });
-            if (!snapshot.ok) throw new Error("Unable to load widget account list.");
-            const data = await snapshot.json();
-            const accountNotes = data.accounts
-                .map((a: { id: string; label: string }) => `// ${a.label}: ${a.id}`)
-                .join("\n");
-            setScript(
-                `// Codex Proxy · Scriptable widget. Credential expires after 30 days.\n// Widget parameter: account ID from the list below, or leave blank for first usable account.\n${accountNotes}\nconst endpoint = ${JSON.stringify(endpoint)};\nconst token = ${JSON.stringify(token)};\nconst w = new ListWidget();\nw.backgroundColor = new Color("111715");\nw.setPadding(10,12,10,12);\nfunction line(text, size=11) { const t=w.addText(text); t.textColor=Color.white(); t.font=Font.systemFont(size); w.addSpacer(2); return t; }\ntry {\n const r=new Request(endpoint); r.headers={Authorization:"Bearer "+token}; r.timeoutInterval=15;\n const data=await r.loadJSON();\n if(r.response.statusCode!==200) throw new Error("Regenerate script in Widgets: token expired or access denied.");\n const id=args.widgetParameter;\n const a=id ? data.accounts.find(a=>a.id===id) : (data.accounts.find(a=>a.available)||data.accounts[0]);\n line("Codex Proxy",16);\n line(data.available_accounts+" available / "+data.total_accounts+" accounts");\n if(a) {\n line(a.label);\n for(const [label,value] of [["Weekly",a.weekly_used_pct],["5-hour",a.five_hour_used_pct]]) {\n line(label+": "+(value==null?"Unknown":Math.round(value*100)+"% used"));\n const bar=new DrawContext(); bar.size=new Size(240,5); bar.opaque=false; bar.setFillColor(new Color("343c38")); bar.fillRect(new Rect(0,0,240,5)); if(value!=null){bar.setFillColor(new Color("72deb2"));bar.fillRect(new Rect(0,0,240*Math.max(0,Math.min(1,value)),5));} w.addImage(bar.getImage()).imageSize=new Size(240,5);w.addSpacer(2);\n }\n if(a.five_hour_reset_at) {const date=new Date(a.five_hour_reset_at); if(date>new Date()){line("5-hour reset in");const timer=w.addDate(date);timer.applyTimerStyle();timer.textColor=new Color("72deb2");}else line("Reset due · awaiting quota refresh");}\n line(a.updated_at?"Quota: "+new Date(a.updated_at).toLocaleString():"Quota update time unavailable",10);\n } else line(id?"Account not found. Check widget parameter.":"No accounts in pool");\n line("Fetched: "+new Date(data.generated_at).toLocaleTimeString(),10);\n} catch(e) { line("Codex Proxy",16); line("Unable to refresh"); line(String(e),11); }\nw.refreshAfterDate=new Date(Date.now()+15*60*1000);\nScript.setWidget(w);\nif(!config.runsInWidget) await w.presentMedium();\nScript.complete();`,
-            );
+            const endpoint = new URL(`${API_BASE_URL}/v1/widgets/summary`, window.location.origin);
+            const file =
+                platform === "iphone"
+                    ? "iphone.js"
+                    : platform === "windows"
+                      ? "windows.ini"
+                      : "native.jsx";
+            const template = await fetch(`/widgets/${file}`);
+            if (!template.ok) throw new Error("Unable to load widget template. Please try again.");
+            const code = (await template.text())
+                .replaceAll("__ENDPOINT__", JSON.stringify(endpoint.href))
+                .replaceAll("__TOKEN__", JSON.stringify(token))
+                .replaceAll("__TITLE__", JSON.stringify("Codex Proxy"))
+                .replaceAll("__URL__", endpoint.href.replace(/summary$/, "rainmeter"))
+                .replaceAll("__CREDENTIAL__", token)
+                .replaceAll("__LABEL__", "Codex Proxy");
+            setScript(code);
+            if (native)
+                setManifest(
+                    JSON.stringify(
+                        {
+                            entry: "main.jsx",
+                            formatVersion: 2,
+                            id: "app.codex-proxy.usage-widget",
+                            name: "Codex Proxy",
+                            version: "1.0.0",
+                            runtimeVersion: "1.0",
+                            permissions: ["network"],
+                            networkDomains: [endpoint.hostname],
+                            plugins: [],
+                            supportedFamilies: ["systemMedium"],
+                        },
+                        null,
+                        2,
+                    ),
+                );
         } catch (e) {
             setError(e instanceof Error ? e.message : "Unable to generate script");
         } finally {
@@ -44,133 +121,264 @@ export default function WidgetsPage() {
             <div>
                 <h1 className="text-fog-100 text-3xl font-semibold">Widgets</h1>
                 <p className="text-fog-400 mt-3">
-                    Your limits, one swipe away. Weekly usage, 5-hour usage, a reset countdown, and
-                    accounts ready to serve traffic.
+                    Your limits, one glance away. Choose your platform, copy the script, and add a
+                    wide widget.
                 </p>
             </div>
-            <section className="border-ink-700 bg-ink-900 space-y-4 rounded-xl border p-6">
-                <h2 className="text-fog-100 text-xl font-semibold">1. Create your widget script</h2>
-                <p className="text-fog-400">
-                    The script includes a read-only credential valid for 30 days. Keep it private.
-                    Generate and replace the script again when it expires. It cannot send traffic or
-                    change proxy settings. Availability follows the general account routing rules;
-                    individual model availability may differ.
+            <section aria-label="Wide widget layout preview" className="space-y-3">
+                <div className="flex items-center justify-between">
+                    <h2 className="text-fog-200 font-semibold">Wide widget</h2>
+                    <span className="text-fog-400 text-xs">Medium size · illustrative data</span>
+                </div>
+                <div className="mx-auto max-w-lg rounded-[26px] border border-[#35463d] bg-[#101916] p-5 text-[#edf7f1] shadow-lg">
+                    <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold tracking-wide">Codex Proxy</span>
+                        <span className="text-[#a2b7ac]">Usage</span>
+                    </div>
+                    <div className="mt-4 grid grid-cols-2 gap-7">
+                        {[
+                            { label: "5-HOUR USED", value: 42, color: "#72deb2" },
+                            { label: "WEEKLY USED", value: 68, color: "#a8b8ff" },
+                        ].map((metric) => (
+                            <div key={metric.label}>
+                                <p className="text-[10px] tracking-wide text-[#a2b7ac]">
+                                    {metric.label}
+                                </p>
+                                <p className="mt-1 text-3xl font-semibold tracking-tight">
+                                    {metric.value}
+                                    <span className="ml-0.5 text-base text-[#a2b7ac]">%</span>
+                                </p>
+                                <div className="mt-2 h-1 overflow-hidden rounded-full bg-[#293c33]">
+                                    <div
+                                        style={{
+                                            width: `${metric.value}%`,
+                                            backgroundColor: metric.color,
+                                        }}
+                                        className="h-full rounded-full"
+                                    />
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                    <div className="mt-4 flex items-center justify-between gap-2 text-[10px]">
+                        <span className="text-[#a2b7ac]">
+                            Reset <span className="ml-1 font-mono text-[#72deb2]">02:34:18</span>
+                        </span>
+                        <span className="text-[#a2b7ac]">8 avail · 24 auth · 26 total</span>
+                    </div>
+                </div>
+                <p className="text-fog-400 text-xs">
+                    Available = usable for traffic. Authenticated matches the dashboard’s
+                    authenticated accounts filter, including manual overrides. Total includes every
+                    pooled account. Usage shows the first usable account by priority, or the first
+                    account when none is usable.
                 </p>
-                <button
-                    disabled={busy}
-                    onClick={generate}
-                    className="bg-brand-500 text-ink-950 rounded-lg px-4 py-2 font-semibold disabled:opacity-50"
-                >
-                    {busy ? "Creating…" : "Generate Scriptable script"}
-                </button>
-                {error && (
-                    <p role="alert" className="text-bad-500">
-                        {error}
-                    </p>
-                )}
-                {script && (
-                    <>
-                        <p className="text-fog-400">
-                            Copy this into Scriptable on your iPhone. Use a medium or large widget.
-                        </p>
-                        <textarea
-                            aria-label="Scriptable widget script"
-                            readOnly
-                            value={script}
-                            className="border-ink-700 bg-ink-950 text-fog-200 h-72 w-full rounded-lg border p-4 font-mono text-xs"
-                        />
+            </section>
+            <section className="border-ink-700 bg-ink-900 space-y-5 rounded-xl border p-6">
+                <div role="tablist" aria-label="Widget platform" className="flex flex-wrap gap-2">
+                    {platforms.map((item) => (
                         <button
+                            key={item.id}
+                            role="tab"
+                            id={`tab-${item.id}`}
+                            aria-controls="platform-panel"
+                            aria-selected={platform === item.id}
+                            disabled={busy}
                             onClick={() => {
-                                const blob = new Blob([script], { type: "text/javascript" });
-                                const url = URL.createObjectURL(blob);
-                                const a = document.createElement("a");
-                                a.href = url;
-                                a.download = "proxy-widget.js";
-                                a.click();
-                                URL.revokeObjectURL(url);
+                                setPlatform(item.id);
+                                setScript("");
+                                setManifest("");
+                                setError("");
                             }}
-                            className="text-brand-300 underline"
+                            className={`rounded-lg border px-4 py-2 text-sm ${platform === item.id ? "border-brand-500 bg-brand-500/10 text-brand-300" : "border-ink-700 text-fog-400"}`}
                         >
-                            Download script
+                            {item.label}
                         </button>
-                    </>
-                )}
-            </section>
-            <section className="border-ink-700 space-y-4 rounded-xl border p-6">
-                <h2 className="text-fog-100 text-xl font-semibold">2. Add to iPhone</h2>
-                <ol className="text-fog-300 list-decimal space-y-3 pl-5">
-                    <li>
-                        Install{" "}
-                        <a
-                            className="text-brand-300 underline"
-                            href="https://apps.apple.com/app/scriptable/id1405459188"
-                        >
-                            Scriptable
-                        </a>{" "}
-                        from the App Store.
-                    </li>
-                    <li>
-                        Generate the script above. Open Scriptable, tap +, paste the entire script,
-                        and name it Codex Proxy.
-                    </li>
-                    <li>
-                        Tap Run to check the widget. Your iPhone must be able to reach this proxy’s
-                        URL.
-                    </li>
-                    <li>
-                        Swipe right from your first Home Screen to Today View. Touch and hold an
-                        empty area, choose Edit → Add Widget (or +), and search for Scriptable.
-                    </li>
-                    <li>
-                        Select a medium or large widget and tap Add Widget. You can also place it
-                        directly on your Home Screen.
-                    </li>
-                    <li>
-                        Touch and hold the widget → Edit Widget → Script, then select Codex Proxy.
-                        Leave Parameter empty to show the first usable account, or enter an account
-                        ID from the comments at the top of the generated script for a specific
-                        account.
-                    </li>
-                </ol>
-            </section>
-            <section className="border-ink-700 space-y-4 rounded-xl border p-6">
-                <h2 className="text-fog-100 text-xl font-semibold">3. Add to Mac or MacBook</h2>
-                <ol className="text-fog-300 list-decimal space-y-3 pl-5">
-                    <li>
-                        Use macOS Sonoma 14 or later and iOS 17 or later. Sign in to the same Apple
-                        Account on both devices.
-                    </li>
-                    <li>
-                        Keep your iPhone nearby or on the same Wi-Fi network. Set up the iPhone
-                        widget first.
-                    </li>
-                    <li>
-                        On your Mac or MacBook, open System Settings → Desktop &amp; Dock → Widgets,
-                        then turn on Use iPhone widgets.
-                    </li>
-                    <li>
-                        Click the date and time in the menu bar to open Notification Center. Click
-                        Edit Widgets, find Scriptable in the iPhone widgets, and add a medium or
-                        large widget.
-                    </li>
-                    <li>
-                        If needed, edit the widget and select the script. You can also right-click
-                        the desktop → Edit Widgets to add it to your desktop. No separate Mac app is
-                        required.
-                    </li>
-                </ol>
-                <p className="text-fog-400">
-                    iOS controls refresh timing; a 15-minute refresh request is not a guarantee. The
-                    countdown uses the supplied reset timestamp. Check the quota timestamp for
-                    freshness. Mac visibility and configuration depend on Continuity and Scriptable
-                    support on your devices.
-                </p>
-                <a
-                    href="https://support.apple.com/guide/mac-help/add-and-customize-widgets-mchl52be5da5/mac"
-                    className="text-brand-300 underline"
+                    ))}
+                </div>
+                <div
+                    role="tabpanel"
+                    id="platform-panel"
+                    aria-labelledby={`tab-${platform}`}
+                    className="space-y-5"
                 >
-                    Apple’s widget setup guide
-                </a>
+                    <div>
+                        <h2 className="text-fog-100 text-xl font-semibold">
+                            Add to {platform === "mac" ? "Mac or MacBook" : selected.label}
+                        </h2>
+                        <p className="text-fog-400 mt-2 text-sm">
+                            {selected.app} · wide format
+                            {platform === "mac"
+                                ? " · runs directly on your Mac, independently of your iPhone"
+                                : ""}
+                            {platform === "windows"
+                                ? " · desktop widget, not the Windows Widgets board"
+                                : ""}
+                        </p>
+                    </div>
+                    {platform === "iphone" && (
+                        <ol className="text-fog-300 list-decimal space-y-3 pl-5 text-sm">
+                            <li>
+                                Install{" "}
+                                <a
+                                    href="https://apps.apple.com/app/scriptable/id1405459188"
+                                    className="text-brand-300 underline"
+                                >
+                                    Scriptable
+                                </a>{" "}
+                                on your iPhone.
+                            </li>
+                            <li>
+                                Generate and copy the script below. In Scriptable, tap +, paste it,
+                                and name it Codex Proxy. Tap Run to check the widget.
+                            </li>
+                            <li>
+                                Swipe right to Today View, or touch and hold your Home Screen.
+                                Choose Edit → Add Widget (or +), search for Scriptable, and select
+                                the medium, wide widget.
+                            </li>
+                            <li>
+                                Touch and hold the widget → Edit Widget → Script → Codex Proxy.
+                                Leave Parameter empty.
+                            </li>
+                        </ol>
+                    )}
+                    {platform === "mac" && (
+                        <ol className="text-fog-300 list-decimal space-y-3 pl-5 text-sm">
+                            <li>
+                                Install{" "}
+                                <a
+                                    href="https://apps.apple.com/app/id1555600758?platform=mac"
+                                    className="text-brand-300 underline"
+                                >
+                                    ScriptWidget for Mac
+                                </a>{" "}
+                                directly on your Mac or MacBook.
+                            </li>
+                            <li>
+                                Create a blank widget in ScriptWidget Studio and name it Codex
+                                Proxy. Generate the code below and paste the script into main.jsx.
+                            </li>
+                            <li>
+                                Paste the configuration into widget.json, or use the Config panel to
+                                enable Network and allow this proxy’s hostname. Keep only the medium
+                                widget family.
+                            </li>
+                            <li>
+                                Press Command-S to save, then Command-R to run. Check that data
+                                loads on your Mac.
+                            </li>
+                            <li>
+                                Click the date and time → Edit Widgets → ScriptWidget. Add its
+                                medium widget to Notification Center, then edit it to select Codex
+                                Proxy. You can also add it from the desktop’s Edit Widgets menu.
+                            </li>
+                        </ol>
+                    )}
+                    {platform === "android" && (
+                        <ol className="text-fog-300 list-decimal space-y-3 pl-5 text-sm">
+                            <li>
+                                Use Android 15 or newer. Install ScriptWidget from the developer’s{" "}
+                                <a
+                                    href="https://github.com/everettjf/scriptwidget/releases/tag/android-v1.0.0"
+                                    className="text-brand-300 underline"
+                                >
+                                    official Android release
+                                </a>
+                                . It is currently distributed as an APK rather than a public Google
+                                Play release.
+                            </li>
+                            <li>
+                                Create a blank widget project in ScriptWidget. Generate the code
+                                below, paste the script into main.jsx and the configuration into
+                                widget.json, and save as Codex Proxy.
+                            </li>
+                            <li>
+                                Run the project to check network access. The configuration allows
+                                only this proxy’s hostname.
+                            </li>
+                            <li>
+                                Touch and hold your Home Screen → Widgets → ScriptWidget. Choose a
+                                medium widget, select Codex Proxy, and resize it into a wide
+                                rectangle if your launcher requires it.
+                            </li>
+                            <li>
+                                Android may delay background refreshes. If updates stop, check
+                                ScriptWidget’s battery/background settings. Your phone needs
+                                internet access to this proxy.
+                            </li>
+                        </ol>
+                    )}
+                    {platform === "windows" && (
+                        <ol className="text-fog-300 list-decimal space-y-3 pl-5 text-sm">
+                            <li>
+                                Install{" "}
+                                <a
+                                    href="https://www.rainmeter.net/"
+                                    className="text-brand-300 underline"
+                                >
+                                    Rainmeter
+                                </a>{" "}
+                                on your Windows PC. This creates an independent desktop widget.
+                            </li>
+                            <li>
+                                Open your Documents → Rainmeter → Skins folder. Create a folder
+                                named Codex Proxy.
+                            </li>
+                            <li>
+                                Generate and copy the skin below. Paste it into Notepad and save it
+                                inside that folder as Usage.ini. Choose “All files” and UTF-8 so
+                                Notepad does not append .txt.
+                            </li>
+                            <li>
+                                Open Rainmeter → Refresh all → Codex Proxy → Usage.ini → Load. Drag
+                                the wide widget where you want it.
+                            </li>
+                            <li>
+                                Rainmeter fetches usage every 15 minutes; the reset countdown
+                                updates each second. Keep Rainmeter running for the widget to stay
+                                visible.
+                            </li>
+                        </ol>
+                    )}
+                    <p className="text-fog-400 text-xs">
+                        The script contains a private, read-only credential that expires after 30
+                        days. Regenerate and replace it when it expires. No account IDs are
+                        embedded. Your device fetches current data directly from this proxy.
+                        Availability can vary by model.
+                    </p>
+                    <button
+                        disabled={busy}
+                        onClick={generate}
+                        className="bg-brand-500 text-ink-950 rounded-lg px-4 py-2 font-semibold disabled:opacity-50"
+                    >
+                        {busy ? "Creating…" : `Generate ${selected.app} script`}
+                    </button>
+                    {error && (
+                        <p role="alert" className="text-bad-500">
+                            {error}
+                        </p>
+                    )}
+                    {script && (
+                        <CopyCode
+                            key={`${platform}-${script}`}
+                            value={script}
+                            label={
+                                platform === "windows"
+                                    ? "Usage.ini"
+                                    : native
+                                      ? "main.jsx"
+                                      : "Scriptable script"
+                            }
+                        />
+                    )}
+                    {manifest && <CopyCode value={manifest} label="widget.json" />}
+                    <p className="text-fog-400 text-xs">
+                        Usage percentages are snapshots. Apple and Android schedule background
+                        refreshes; exact timing is not guaranteed. The countdown uses the last
+                        reported reset time and does not prove quota has refreshed.
+                    </p>
+                </div>
             </section>
         </div>
     );
