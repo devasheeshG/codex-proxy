@@ -6,7 +6,7 @@ import ts from "typescript";
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const root = fileURLToPath(new URL("../public/widgets", import.meta.url));
 const endpoint = "https://example.com/api/v1/widgets/summary";
-const modes = ["normal", "empty", "unknown", "expired", "offline", "reset-due"];
+const modes = ["normal", "empty", "unknown", "expired", "offline", "reset-due", "twenty-consumed"];
 
 function source(file) {
     return fs
@@ -21,8 +21,16 @@ function data(mode) {
         available_accounts: 8,
         authenticated_accounts: 24,
         total_accounts: 26,
-        five_hour_used_pct: ["unknown", "empty"].includes(mode) ? null : 0.42,
-        weekly_used_pct: ["unknown", "empty"].includes(mode) ? null : 0.68,
+        five_hour_used_pct: ["unknown", "empty"].includes(mode)
+            ? null
+            : mode === "twenty-consumed"
+              ? 0.2
+              : 0.42,
+        weekly_used_pct: ["unknown", "empty"].includes(mode)
+            ? null
+            : mode === "twenty-consumed"
+              ? 0.2
+              : 0.68,
         five_hour_reset_at: ["unknown", "empty"].includes(mode)
             ? null
             : new Date(Date.now() + (mode === "reset-due" ? -1000 : 60000)).toISOString(),
@@ -44,7 +52,12 @@ async function testIphone(mode) {
             return new Stack();
         }
         addDate() {
-            return { applyTimerStyle() {} };
+            return {
+                applyTimerStyle() {},
+                applyRelativeStyle() {
+                    values.push("relative age");
+                },
+            };
         }
         addSpacer() {}
         setPadding() {}
@@ -72,7 +85,7 @@ async function testIphone(mode) {
     const script = source("iphone.js");
     assert(!script.includes("widgetParameter"));
     assert(!script.includes("DrawContext"));
-    assert(script.includes("Weekly limit") && script.includes("Reset credits"));
+    assert(script.includes("Weekly consumed") && script.includes("Limit resets"));
     await new AsyncFunction(
         "ListWidget",
         "Color",
@@ -83,6 +96,7 @@ async function testIphone(mode) {
         "Rect",
         "Script",
         "config",
+        "URLScheme",
         script,
     )(
         Stack,
@@ -99,16 +113,20 @@ async function testIphone(mode) {
             complete() {},
         },
         { runsInWidget: true, widgetFamily: "medium" },
+        { forRunningScript: () => "scriptable:///run" },
     );
     assert(rendered);
     if (["expired", "offline"].includes(mode)) assert(values.includes("Unable to refresh"));
     else {
         assert(values.includes("8 avail · 24 auth · 26 total"));
+        assert(values.includes("relative age"));
         if (mode === "empty") assert(values.includes("—") && values.includes("0"));
         if (mode === "normal")
             assert(values.includes("42.0%") && values.includes("68.0%") && values.includes("16"));
         if (mode === "unknown") assert(values.includes("—"));
-        if (mode === "reset-due") assert(values.includes("Reset unknown"));
+        if (mode === "twenty-consumed")
+            assert(values.includes("20.0%") && !values.includes("80.0%"));
+        if (mode === "reset-due") assert(values.includes("Unknown"));
     }
 }
 async function testNative(mode) {
@@ -139,9 +157,12 @@ async function testNative(mode) {
     if (["expired", "offline"].includes(mode)) assert(output.includes("Unable to refresh"));
     else {
         assert(output.includes("8 avail · 24 auth · 26 total"));
+        assert(output.includes('"style":"relative"'));
         if (mode === "normal") assert(output.includes('"tag":"date"'));
         if (mode === "empty") assert(output.includes("—"));
         if (mode === "unknown") assert(output.includes("—"));
+        if (mode === "twenty-consumed")
+            assert(output.includes("20.0%") && !output.includes("80.0%"));
         if (mode === "reset-due") assert(output.includes("Reset unknown"));
     }
 }
@@ -151,7 +172,7 @@ async function testNative(mode) {
         await testNative(mode);
     }
     console.log(
-        "Widget templates: 12 execution checks passed (iPhone and Mac/Android runtime contracts).",
+        "Widget templates: 14 execution checks passed (iPhone and Mac/Android runtime contracts).",
     );
 })().catch((error) => {
     console.error(error);

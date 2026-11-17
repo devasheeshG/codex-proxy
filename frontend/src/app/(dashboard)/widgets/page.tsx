@@ -131,58 +131,50 @@ export default function WidgetsPage() {
                     <span className="text-fog-400 text-xs">338 × 158 pt · illustrative data</span>
                 </div>
                 <div
-                    className="mx-auto h-[158px] w-[338px] max-w-full overflow-hidden rounded-[22px] border border-[#38383a] bg-[#1c1c1e] px-4 py-[14px] text-[#f5f5f7]"
+                    className="mx-auto h-[158px] w-[338px] max-w-full overflow-hidden rounded-[22px] border border-[#38383a] bg-[#1c1c1e] px-4 py-[10px] text-[#f5f5f7]"
                     aria-label="338 by 158 point medium widget preview"
                 >
-                    <div className="mb-[14px] text-[11px] font-semibold tracking-wide">
+                    <div className="mb-[6px] text-[12px] font-semibold tracking-wide">
                         CODEX PROXY
                     </div>
                     <div className="grid grid-cols-[1fr_1fr_0.8fr]">
                         {[
                             {
-                                label: "5-hour limit",
+                                label: "5-hour consumed",
                                 value: "60.7",
                                 unit: "%",
-                                detail: "Reset in 28m",
+                                detail: "28m to reset",
                             },
                             {
-                                label: "Weekly limit",
+                                label: "Weekly consumed",
                                 value: "55.2",
                                 unit: "%",
-                                detail: "Reset in 1d 13h",
+                                detail: "1d 13h to reset",
                             },
-                            { label: "Reset credits", value: "16", unit: "", detail: "Available" },
+                            { label: "Limit resets available", value: "16", unit: "", detail: "" },
                         ].map((item, i) => (
                             <div
                                 key={item.label}
                                 className={`${i ? "border-l border-[#38383a] pl-[10px]" : ""} ${i < 2 ? "pr-[10px]" : ""}`}
                             >
-                                <div className="text-[10px] whitespace-nowrap text-[#98989f]">
+                                <div className="h-[26px] text-[11px] leading-[13px] text-[#98989f]">
                                     {item.label}
                                 </div>
-                                <div className="my-[6px] text-[27px] leading-[1.2] font-semibold tracking-tight">
+                                <div className="my-[3px] text-[29px] leading-[1.2] font-semibold tracking-tight">
                                     {item.value}
                                     <span className="text-[15px]">{item.unit}</span>
                                 </div>
-                                <div className="text-[9px] whitespace-nowrap text-[#98989f]">
+                                <div className="text-[10px] whitespace-nowrap text-[#98989f]">
                                     {item.detail}
                                 </div>
                             </div>
                         ))}
                     </div>
-                    <div className="mt-[13px] flex justify-between gap-1 border-t border-[#38383a] pt-[9px] text-[8px] whitespace-nowrap text-[#98989f]">
+                    <div className="mt-[5px] flex flex-col gap-0.5 border-t border-[#38383a] pt-[4px] text-[10px] whitespace-nowrap text-[#98989f]">
                         <span>8 avail · 24 auth · 26 total</span>
                         <span>Updated 2m ago</span>
                     </div>
                 </div>
-                <p className="text-fog-400 text-xs">
-                    Available = usable for traffic. Authenticated matches the dashboard’s
-                    authenticated accounts filter, including manual overrides. Total includes every
-                    pooled account. Percentages show average consumed usage across enabled,
-                    authenticated accounts with known usage. Each countdown is the earliest future
-                    reset among those accounts, not a reset of the entire pool. Reset credits are
-                    summed across those enabled, authenticated accounts.
-                </p>
             </section>
             <section className="border-ink-700 bg-ink-900 space-y-5 rounded-xl border p-6">
                 <div role="tablist" aria-label="Widget platform" className="flex flex-wrap gap-2">
@@ -384,9 +376,15 @@ export default function WidgetsPage() {
                     )}
                     {manifest && <CopyCode value={manifest} label="widget.json" />}
                     <p className="text-fog-400 text-xs">
-                        Usage percentages are snapshots. Apple and Android schedule background
-                        refreshes; exact timing is not guaranteed. The countdown uses the last
-                        reported reset time and does not prove quota has refreshed.
+                        Percentages show consumed usage: 20% means 20% used, not 20% remaining.
+                        “Updated” is the age of the last successful data fetch, not a limit reset.
+                        The iPhone script requests another refresh after five minutes; iOS decides
+                        when it actually runs. Tap the widget to run it in Scriptable for a manual
+                        fetch. After changing scripts, run it once in Scriptable and ensure the
+                        widget is configured to use that script. Usage percentages are snapshots.
+                        Apple and Android schedule background refreshes; exact timing is not
+                        guaranteed. The countdown uses the last reported reset time and does not
+                        prove quota has refreshed.
                     </p>
                 </div>
             </section>
