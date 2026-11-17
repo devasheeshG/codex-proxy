@@ -57,7 +57,7 @@ try {
     dividerTwo.size = new Size(1, 78);
     dividerTwo.backgroundColor = new Color("38383a");
     row.addSpacer(10);
-    metric(row, "Limit resets\navailable", String(data.reset_credits_available), undefined, 72);
+    metric(row, "Limit resets", String(data.reset_credits_available), undefined, 72);
     widget.addSpacer(5);
     const rule = widget.addStack();
     rule.size = new Size(306, 1);
@@ -67,16 +67,16 @@ try {
     text(
         footer,
         `${data.available_accounts} avail · ${data.authenticated_accounts} auth · ${data.total_accounts} total`,
-        10,
+        9,
     );
-    widget.addSpacer(2);
-    const freshness = widget.addStack();
-    text(freshness, "Updated ", 10);
+    footer.addSpacer();
+    const freshness = footer.addStack();
+    text(freshness, "Updated ", 9);
     const age = freshness.addDate(new Date(data.generated_at));
     age.applyRelativeStyle();
-    age.font = Font.mediumSystemFont(10);
+    age.font = Font.mediumSystemFont(9);
     age.textColor = new Color("98989f");
-    text(freshness, " ago", 10);
+    text(freshness, " ago", 9);
 } catch {
     text(widget, "Unable to refresh", 12, "ffbb86");
     text(widget, "Reconnect from the Widgets page.", 9);

@@ -75,7 +75,7 @@ def test_widget_summary_empty_pool(client, admin_headers):
     assert data["account"] is None
     assert data["authenticated_accounts"] == data["available_accounts"] == data["total_accounts"] == 0
     lines = client.get("/api/v1/widgets/rainmeter", headers=headers).text.splitlines()
-    assert lines[:6] == ["Unknown", "Unknown", "0", "0", "0", "0"]
+    assert lines[:6] == ["0.0%", "0.0%", "0", "0", "0", "0"]
 
 
 def test_widget_pool_averages_exclude_disabled_unauthenticated_and_unknown(client, admin_headers, seed_account):
@@ -129,7 +129,34 @@ def test_widget_unknown_usage_and_past_resets_are_not_advertised(client, admin_h
         db.commit()
     token = client.post("/api/v1/widgets/token", headers=admin_headers).json()["token"]
     data = client.get("/api/v1/widgets/summary", headers={"Authorization": "Bearer " + token}).json()
-    assert data["five_hour_used_pct"] is None
+    assert data["five_hour_used_pct"] == 0.0
     assert data["weekly_used_pct"] == 0.0
     assert data["five_hour_reset_at"] is None
     assert data["weekly_reset_at"] is None
+
+
+def test_widget_matches_dashboard_with_weekly_exhaustion_and_auth_override(client, admin_headers, seed_account):
+    from app.utils.models.api import ProviderHealth
+    from app.utils.postgres import AccountDb
+    from app.utils.postgres.base import SessionFactory
+
+    ids = [seed_account(f"parity-{i}") for i in range(3)]
+    with SessionFactory() as db:
+        accounts = [db.query(AccountDb).filter(AccountDb.id == item).one() for item in ids]
+        for a in accounts:
+            a.provider_health = ProviderHealth.HEALTHY
+            a.five_hour_used_pct = 0.2
+            a.weekly_used_pct = 0.0
+        accounts[0].weekly_used_pct = 1.0
+        accounts[2].provider_health = ProviderHealth.REAUTH_REQUIRED
+        accounts[2].authenticated_override = True
+        db.commit()
+    token = client.post("/api/v1/widgets/token", headers=admin_headers).json()["token"]
+    widget = client.get("/api/v1/widgets/summary", headers={"Authorization": "Bearer " + token}).json()
+    dashboard = client.get("/api/v1/stats/overview", headers=admin_headers).json()
+    assert dashboard["five_hour_average_pct"] == 60.0
+    assert widget["five_hour_used_pct"] == 0.6
+    assert widget["account"]["five_hour_used_pct"] == 0.6
+    for window in ["five_hour", "weekly"]:
+        assert round(widget[f"{window}_used_pct"] * 100, 2) == dashboard[f"{window}_average_pct"]
+        assert widget[f"{window}_reset_at"] == dashboard[f"{window}_reset_at"]

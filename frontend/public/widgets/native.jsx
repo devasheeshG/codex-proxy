@@ -49,25 +49,24 @@ try {
                 <rect frame="1,60" color="#38383a" />
                 {metric("Weekly consumed", percent(data.weekly_used_pct), data.weekly_reset_at)}
                 <rect frame="1,60" color="#38383a" />
-                {metric("Limit resets available", String(data.reset_credits_available))}
+                {metric("Limit resets", String(data.reset_credits_available))}
             </hstack>
-            <hstack spacing="8">
+            <hstack spacing="2">
                 <text
-                    font="caption"
+                    font="caption2"
                     color="#98989f"
                 >{`${data.available_accounts} avail · ${data.authenticated_accounts} auth · ${data.total_accounts} total`}</text>
-            </hstack>
-            <hstack spacing="3">
-                <text font="caption" color="#98989f">
+                <spacer />
+                <text font="caption2" color="#98989f">
                     Updated
                 </text>
                 <date
                     date={Date.parse(data.generated_at)}
                     style="relative"
-                    font="caption"
+                    font="caption2"
                     color="#98989f"
                 />
-                <text font="caption" color="#98989f">
+                <text font="caption2" color="#98989f">
                     ago
                 </text>
             </hstack>

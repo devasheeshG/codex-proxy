@@ -151,7 +151,7 @@ export default function WidgetsPage() {
                                 unit: "%",
                                 detail: "1d 13h to reset",
                             },
-                            { label: "Limit resets available", value: "16", unit: "", detail: "" },
+                            { label: "Limit resets", value: "16", unit: "", detail: "" },
                         ].map((item, i) => (
                             <div
                                 key={item.label}
@@ -170,7 +170,7 @@ export default function WidgetsPage() {
                             </div>
                         ))}
                     </div>
-                    <div className="mt-[5px] flex flex-col gap-0.5 border-t border-[#38383a] pt-[4px] text-[10px] whitespace-nowrap text-[#98989f]">
+                    <div className="mt-[5px] flex items-center justify-between gap-1 border-t border-[#38383a] pt-[4px] text-[10px] whitespace-nowrap text-[#98989f]">
                         <span>8 avail · 24 auth · 26 total</span>
                         <span>Updated 2m ago</span>
                     </div>
@@ -375,17 +375,6 @@ export default function WidgetsPage() {
                         />
                     )}
                     {manifest && <CopyCode value={manifest} label="widget.json" />}
-                    <p className="text-fog-400 text-xs">
-                        Percentages show consumed usage: 20% means 20% used, not 20% remaining.
-                        “Updated” is the age of the last successful data fetch, not a limit reset.
-                        The iPhone script requests another refresh after five minutes; iOS decides
-                        when it actually runs. Tap the widget to run it in Scriptable for a manual
-                        fetch. After changing scripts, run it once in Scriptable and ensure the
-                        widget is configured to use that script. Usage percentages are snapshots.
-                        Apple and Android schedule background refreshes; exact timing is not
-                        guaranteed. The countdown uses the last reported reset time and does not
-                        prove quota has refreshed.
-                    </p>
                 </div>
             </section>
         </div>

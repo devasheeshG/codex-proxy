@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.utils import rotation, security
 from app.utils.models.api import AccountStatus, ProviderHealth
+from app.utils.pool_quota import pool_quota_metrics
 from app.utils.postgres import AccountDb, get_db
 
 router = APIRouter(prefix="/widgets", tags=["Widgets"])
@@ -65,34 +66,26 @@ def snapshot(response: Response, authorization: str = Header(default=""), db: Se
 
 
 @router.get("/summary")
-def summary(data: dict = Depends(snapshot)):
+def summary(data: dict = Depends(snapshot), db: Session = Depends(get_db)):
     """Compact live data without exposing account IDs or the full account list."""
     account = next((a for a in data["accounts"] if a["available"]), next(iter(data["accounts"]), None))
-    included = [a for a in data["accounts"] if a["included_in_average"]]
-    now = data["generated_at"]
-
-    def average(field):
-        values = [a[field] for a in included if a[field] is not None]
-        return round(sum(values) / len(values), 4) if values else None
-
-    def next_reset(usage_field, reset_field):
-        dates = []
-        for a in included:
-            date = a[reset_field]
-            if date is not None and a[usage_field] is not None:
-                date = date.replace(tzinfo=timezone.utc) if date.tzinfo is None else date
-                if date > now:
-                    dates.append(date)
-        return min(dates, default=None)
-
+    quota = pool_quota_metrics(db.query(AccountDb).all(), data["generated_at"])
+    pooled = {
+        "five_hour_used_pct": quota["five_hour_average_pct"] / 100.0,
+        "weekly_used_pct": quota["weekly_average_pct"] / 100.0,
+        "five_hour_reset_at": quota["five_hour_reset_at"],
+        "weekly_reset_at": quota["weekly_reset_at"],
+    }
     return {key: value for key, value in data.items() if key != "accounts"} | {
         # Keep the old account shape for installed scripts until users replace them.
-        "account": {key: value for key, value in account.items() if key not in {"id", "included_in_average", "reset_credits"}} if account else None,
-        "five_hour_used_pct": average("five_hour_used_pct"),
-        "weekly_used_pct": average("weekly_used_pct"),
-        "five_hour_reset_at": next_reset("five_hour_used_pct", "five_hour_reset_at"),
-        "weekly_reset_at": next_reset("weekly_used_pct", "weekly_reset_at"),
-        "reset_credits_available": sum(a["reset_credits"] for a in included),
+        "account": {"label": "Pool usage", "available": bool(data["available_accounts"]), "updated_at": data["generated_at"], **pooled}
+        if account
+        else None,
+        "five_hour_used_pct": quota["five_hour_average_pct"] / 100.0,
+        "weekly_used_pct": quota["weekly_average_pct"] / 100.0,
+        "five_hour_reset_at": quota["five_hour_reset_at"],
+        "weekly_reset_at": quota["weekly_reset_at"],
+        "reset_credits_available": quota["reset_credits_available"],
     }
 
 
