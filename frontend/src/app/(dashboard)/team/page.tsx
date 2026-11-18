@@ -20,7 +20,7 @@ const PERMISSION_GROUPS: PermissionGroup[] = [
     { label: "Events", permissions: ["analytics:events:archive:read"] },
     {
         label: "Accounts",
-        permissions: ["accounts:read", "accounts:write", "accounts:delete"],
+        permissions: ["accounts:read", "accounts:reauth", "accounts:write", "accounts:delete"],
     },
     {
         label: "Proxy users",

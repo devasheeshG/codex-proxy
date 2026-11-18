@@ -219,6 +219,15 @@ function egressTargetLabel(account: Account, targets: EgressTarget[]): string {
 }
 
 export default function AccountsPage() {
+    const [permissions, setPermissions] = useState<string[]>([]);
+    const canWrite = permissions.includes("*") || permissions.includes("accounts:write");
+    const canReauth = permissions.includes("*") || permissions.includes("accounts:reauth");
+    const canDelete = permissions.includes("*") || permissions.includes("accounts:delete");
+    useEffect(() => {
+        api.authProfile()
+            .then((profile) => setPermissions(profile.permissions))
+            .catch(() => setPermissions([]));
+    }, []);
     const router = useRouter();
     const pathname = usePathname();
     const searchParams = useSearchParams();
@@ -384,7 +393,7 @@ export default function AccountsPage() {
     ).sort((a, b) => a - b);
 
     const dropAccount = (priority: number) => {
-        if (!accounts || !draggedId) {
+        if (!canWrite || !accounts || !draggedId) {
             setDraggedId(null);
             return;
         }
@@ -493,29 +502,35 @@ export default function AccountsPage() {
                     <Button variant="ghost" onClick={() => void load(true)}>
                         Refresh
                     </Button>
-                    <Button
-                        variant={selectionMode ? "primary" : "ghost"}
-                        onClick={() =>
-                            selectionMode ? exitSelectionMode() : setSelectionMode(true)
-                        }
-                    >
-                        <ListChecks size={15} aria-hidden="true" />
-                        {selectionMode ? "Selecting" : "Bulk priority"}
-                    </Button>
-                    <Button
-                        variant="primary"
-                        disabled={!priorityDirty || savingPriority}
-                        onClick={() => void savePriority()}
-                    >
-                        {savingPriority ? <Spinner /> : null} Save priority changes
-                    </Button>
-                    <Button variant="primary" onClick={() => setShowAdd(true)}>
-                        Add account
-                    </Button>
+                    {canWrite && (
+                        <Button
+                            variant={selectionMode ? "primary" : "ghost"}
+                            onClick={() =>
+                                selectionMode ? exitSelectionMode() : setSelectionMode(true)
+                            }
+                        >
+                            <ListChecks size={15} aria-hidden="true" />
+                            {selectionMode ? "Selecting" : "Bulk priority"}
+                        </Button>
+                    )}
+                    {canWrite && (
+                        <Button
+                            variant="primary"
+                            disabled={!priorityDirty || savingPriority}
+                            onClick={() => void savePriority()}
+                        >
+                            {savingPriority ? <Spinner /> : null} Save priority changes
+                        </Button>
+                    )}
+                    {canWrite && (
+                        <Button variant="primary" onClick={() => setShowAdd(true)}>
+                            Add account
+                        </Button>
+                    )}
                 </div>
             </div>
 
-            {selectionMode ? (
+            {canWrite && selectionMode ? (
                 <BulkPriorityBar
                     entityLabel="account"
                     selectedCount={selectedAccountIds.length}
@@ -577,7 +592,9 @@ export default function AccountsPage() {
                                 key={priority}
                                 aria-labelledby={`priority-${priority}`}
                                 onDragOver={(event) => event.preventDefault()}
-                                onDrop={() => dropAccount(priority)}
+                                onDrop={() => {
+                                    if (canWrite) dropAccount(priority);
+                                }}
                                 className={`rounded-xl border p-4 transition-colors ${
                                     draggedId
                                         ? "border-brand-500/50 bg-brand-500/5"
@@ -627,10 +644,12 @@ export default function AccountsPage() {
                                             return (
                                                 <div
                                                     key={account.id}
-                                                    draggable
+                                                    draggable={canWrite}
                                                     aria-label={`Drag ${account.label} to another priority lane`}
                                                     aria-grabbed={draggedId === account.id}
-                                                    onDragStart={() => setDraggedId(account.id)}
+                                                    onDragStart={() => {
+                                                        if (canWrite) setDraggedId(account.id);
+                                                    }}
                                                     onDragEnd={() => setDraggedId(null)}
                                                     onDragOver={(event) => event.preventDefault()}
                                                     onDrop={(event) => {
@@ -656,7 +675,8 @@ export default function AccountsPage() {
                                                                             <span className="text-fog-100 truncate text-sm font-semibold">
                                                                                 {account.label}
                                                                             </span>
-                                                                            {selectionMode ? (
+                                                                            {canWrite &&
+                                                                            selectionMode ? (
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={(
@@ -962,131 +982,155 @@ export default function AccountsPage() {
                                                                 </div>
 
                                                                 <div className="border-ink-700 mt-4 flex flex-wrap gap-2 border-t pt-4">
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        disabled={busy}
-                                                                        onClick={() =>
-                                                                            setEditTarget(account)
-                                                                        }
-                                                                    >
-                                                                        Edit
-                                                                    </Button>
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        disabled={
-                                                                            busy || reauthRequired
-                                                                        }
-                                                                        onClick={() =>
-                                                                            void runAction(
-                                                                                account.id,
-                                                                                () =>
-                                                                                    api.refreshQuota(
-                                                                                        account.id,
-                                                                                    ),
-                                                                            )
-                                                                        }
-                                                                    >
-                                                                        Refresh limits
-                                                                    </Button>
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        disabled={
-                                                                            busy ||
-                                                                            disabled ||
-                                                                            account.provider_health !==
-                                                                                "HEALTHY" ||
-                                                                            account.five_hour_used_pct ===
-                                                                                null ||
-                                                                            (account.five_hour_reset_at !==
-                                                                                null &&
-                                                                                new Date(
-                                                                                    account.five_hour_reset_at,
-                                                                                ).getTime() >
-                                                                                    Date.now())
-                                                                        }
-                                                                        onClick={() =>
-                                                                            void runAction(
-                                                                                account.id,
-                                                                                () =>
-                                                                                    api.warmupAccount(
-                                                                                        account.id,
-                                                                                    ),
-                                                                            )
-                                                                        }
-                                                                    >
-                                                                        Warm Up
-                                                                    </Button>
-                                                                    <Button
-                                                                        variant={
-                                                                            reauthRequired
-                                                                                ? "primary"
-                                                                                : "ghost"
-                                                                        }
-                                                                        disabled={busy}
-                                                                        onClick={() =>
-                                                                            setReauthTarget(account)
-                                                                        }
-                                                                    >
-                                                                        Re-authenticate
-                                                                    </Button>
-                                                                    <Button
-                                                                        variant={
-                                                                            account.reset_credits_available >
-                                                                            0
-                                                                                ? "primary"
-                                                                                : "ghost"
-                                                                        }
-                                                                        disabled={
-                                                                            busy || reauthRequired
-                                                                        }
-                                                                        onClick={() =>
-                                                                            setResetTarget(account)
-                                                                        }
-                                                                    >
-                                                                        Limit resets
-                                                                    </Button>
-                                                                    {disabled ? (
+                                                                    {canWrite && (
                                                                         <Button
-                                                                            variant="primary"
+                                                                            variant="ghost"
                                                                             disabled={busy}
                                                                             onClick={() =>
-                                                                                void runAction(
-                                                                                    account.id,
-                                                                                    () =>
-                                                                                        api.enableAccount(
-                                                                                            account.id,
-                                                                                        ),
+                                                                                setEditTarget(
+                                                                                    account,
                                                                                 )
                                                                             }
                                                                         >
-                                                                            Enable
-                                                                        </Button>
-                                                                    ) : (
-                                                                        <Button
-                                                                            variant="subtle"
-                                                                            disabled={busy}
-                                                                            onClick={() =>
-                                                                                void runAction(
-                                                                                    account.id,
-                                                                                    () =>
-                                                                                        api.disableAccount(
-                                                                                            account.id,
-                                                                                        ),
-                                                                                )
-                                                                            }
-                                                                        >
-                                                                            Disable
+                                                                            Edit
                                                                         </Button>
                                                                     )}
-                                                                    <Button
-                                                                        variant="danger"
-                                                                        disabled={busy}
-                                                                        onClick={() =>
-                                                                            setDeleteTarget(account)
-                                                                        }
-                                                                    >
-                                                                        Delete
-                                                                    </Button>
+                                                                    {canWrite && (
+                                                                        <Button
+                                                                            variant="ghost"
+                                                                            disabled={
+                                                                                busy ||
+                                                                                reauthRequired
+                                                                            }
+                                                                            onClick={() =>
+                                                                                void runAction(
+                                                                                    account.id,
+                                                                                    () =>
+                                                                                        api.refreshQuota(
+                                                                                            account.id,
+                                                                                        ),
+                                                                                )
+                                                                            }
+                                                                        >
+                                                                            Refresh limits
+                                                                        </Button>
+                                                                    )}
+                                                                    {canWrite && (
+                                                                        <Button
+                                                                            variant="ghost"
+                                                                            disabled={
+                                                                                busy ||
+                                                                                disabled ||
+                                                                                account.provider_health !==
+                                                                                    "HEALTHY" ||
+                                                                                account.five_hour_used_pct ===
+                                                                                    null ||
+                                                                                (account.five_hour_reset_at !==
+                                                                                    null &&
+                                                                                    new Date(
+                                                                                        account.five_hour_reset_at,
+                                                                                    ).getTime() >
+                                                                                        Date.now())
+                                                                            }
+                                                                            onClick={() =>
+                                                                                void runAction(
+                                                                                    account.id,
+                                                                                    () =>
+                                                                                        api.warmupAccount(
+                                                                                            account.id,
+                                                                                        ),
+                                                                                )
+                                                                            }
+                                                                        >
+                                                                            Warm Up
+                                                                        </Button>
+                                                                    )}
+                                                                    {canReauth && (
+                                                                        <Button
+                                                                            variant={
+                                                                                reauthRequired
+                                                                                    ? "primary"
+                                                                                    : "ghost"
+                                                                            }
+                                                                            disabled={busy}
+                                                                            onClick={() =>
+                                                                                setReauthTarget(
+                                                                                    account,
+                                                                                )
+                                                                            }
+                                                                        >
+                                                                            Re-authenticate
+                                                                        </Button>
+                                                                    )}
+                                                                    {canWrite && (
+                                                                        <Button
+                                                                            variant={
+                                                                                account.reset_credits_available >
+                                                                                0
+                                                                                    ? "primary"
+                                                                                    : "ghost"
+                                                                            }
+                                                                            disabled={
+                                                                                busy ||
+                                                                                reauthRequired
+                                                                            }
+                                                                            onClick={() =>
+                                                                                setResetTarget(
+                                                                                    account,
+                                                                                )
+                                                                            }
+                                                                        >
+                                                                            Limit resets
+                                                                        </Button>
+                                                                    )}
+                                                                    {disabled
+                                                                        ? canWrite && (
+                                                                              <Button
+                                                                                  variant="primary"
+                                                                                  disabled={busy}
+                                                                                  onClick={() =>
+                                                                                      void runAction(
+                                                                                          account.id,
+                                                                                          () =>
+                                                                                              api.enableAccount(
+                                                                                                  account.id,
+                                                                                              ),
+                                                                                      )
+                                                                                  }
+                                                                              >
+                                                                                  Enable
+                                                                              </Button>
+                                                                          )
+                                                                        : canWrite && (
+                                                                              <Button
+                                                                                  variant="subtle"
+                                                                                  disabled={busy}
+                                                                                  onClick={() =>
+                                                                                      void runAction(
+                                                                                          account.id,
+                                                                                          () =>
+                                                                                              api.disableAccount(
+                                                                                                  account.id,
+                                                                                              ),
+                                                                                      )
+                                                                                  }
+                                                                              >
+                                                                                  Disable
+                                                                              </Button>
+                                                                          )}
+                                                                    {canDelete && (
+                                                                        <Button
+                                                                            variant="danger"
+                                                                            disabled={busy}
+                                                                            onClick={() =>
+                                                                                setDeleteTarget(
+                                                                                    account,
+                                                                                )
+                                                                            }
+                                                                        >
+                                                                            Delete
+                                                                        </Button>
+                                                                    )}
                                                                 </div>
                                                             </div>
                                                         </div>
@@ -1102,7 +1146,7 @@ export default function AccountsPage() {
                 </div>
             )}
 
-            {showAdd ? (
+            {canWrite && showAdd ? (
                 <DeviceLoginModal
                     onClose={() => setShowAdd(false)}
                     onDone={(updated) => {
@@ -1112,7 +1156,7 @@ export default function AccountsPage() {
                     }}
                 />
             ) : null}
-            {reauthTarget ? (
+            {canReauth && reauthTarget ? (
                 <DeviceLoginModal
                     account={reauthTarget}
                     onClose={() => setReauthTarget(null)}
@@ -1123,7 +1167,7 @@ export default function AccountsPage() {
                     }}
                 />
             ) : null}
-            {editTarget ? (
+            {canWrite && editTarget ? (
                 <EditAccountModal
                     account={editTarget}
                     egressTargets={egressTargets}
@@ -1135,7 +1179,7 @@ export default function AccountsPage() {
                     }}
                 />
             ) : null}
-            {resetTarget ? (
+            {canWrite && resetTarget ? (
                 <LimitResetModal
                     account={resetTarget}
                     onClose={() => setResetTarget(null)}
@@ -1145,7 +1189,7 @@ export default function AccountsPage() {
                     }}
                 />
             ) : null}
-            {deleteTarget ? (
+            {canDelete && deleteTarget ? (
                 <ConfirmDialog
                     title="Delete account"
                     message={`Delete “${deleteTarget.label}”? Stored OAuth credentials will be removed and usage history will be detached. This cannot be undone.`}
@@ -1178,13 +1222,13 @@ function DeviceLoginModal({
         setStarting(true);
         setError(null);
         try {
-            setLogin(await api.oauthStart());
+            setLogin(await (account ? api.reauthStart(account.id) : api.oauthStart()));
         } catch (err) {
             setError(err instanceof Error ? err.message : "Could not start Codex login.");
         } finally {
             setStarting(false);
         }
-    }, []);
+    }, [account]);
 
     useEffect(() => {
         void start();

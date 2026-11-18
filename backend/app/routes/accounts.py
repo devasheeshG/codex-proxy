@@ -430,6 +430,17 @@ def complete_oauth(
     return AccountResponse(account=_build_account(db, account))
 
 
+@router.post("/{account_id}/oauth/start", response_model=OAuthStartResponse)
+def start_reauth(
+    account_id: uuid.UUID,
+    _: str = Depends(security.require_admin),
+    db: Session = Depends(get_db),
+) -> OAuthStartResponse:
+    if db.query(AccountDb).filter(AccountDb.id == account_id).first() is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+    return start_oauth(_)
+
+
 @router.post("/{account_id}/oauth/complete", response_model=AccountResponse)
 def reauth_account(
     account_id: uuid.UUID,
@@ -438,6 +449,7 @@ def reauth_account(
     db: Session = Depends(get_db),  # noqa: B008
 ) -> AccountResponse:
     account = _account_or_404(db, account_id)
+    was_disabled = account.status == AccountStatus.DISABLED
     target = _account_egress_target(account)
     tokens = _tokens_from_flow(request.flow_token, egress_target=target)
     _assert_unique_identity(db, tokens, exclude_account_id=account.id)
@@ -453,6 +465,8 @@ def reauth_account(
         notifications.enqueue_account_hard_limit(db, account, config.get_settings().FRONTEND_ORIGIN)
     else:
         notifications.enqueue_account_threshold(db, account, config.get_settings().FRONTEND_ORIGIN)
+    if was_disabled:
+        account.status = AccountStatus.DISABLED
     _identity_commit(db)
     logger.info("Re-authenticated pooled Codex account %s", account.label)
     return AccountResponse(account=_build_account(db, account))

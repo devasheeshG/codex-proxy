@@ -14,6 +14,7 @@ PERMISSIONS: Final[frozenset[str]] = frozenset(
         "analytics:events:archive:read",
         "accounts:read",
         "accounts:write",
+        "accounts:reauth",
         "accounts:delete",
         "proxy_users:read",
         "proxy_users:write",
@@ -76,6 +77,9 @@ def required_permission(path: str, method: str) -> str | None:
     if normalized.startswith("/requests") or normalized.startswith("/archive"):
         return "analytics:events:archive:read"
     if normalized.startswith("/accounts"):
+        parts = normalized.strip("/").split("/")
+        if method == "POST" and len(parts) == 4 and parts[2] == "oauth" and parts[3] in {"start", "complete"}:
+            return "accounts:reauth"
         if method == "GET":
             return "accounts:read"
         if method == "DELETE":
