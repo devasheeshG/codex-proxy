@@ -171,7 +171,7 @@ export default function WidgetsPage() {
                         ))}
                     </div>
                     <div className="mt-[5px] flex items-center justify-between gap-1 border-t border-[#38383a] pt-[4px] text-[10px] whitespace-nowrap text-[#98989f]">
-                        <span>8 avail · 24 auth · 26 total</span>
+                        <span>8 available · 24 authenticated · 26 total</span>
                         <span>Updated 2m ago</span>
                     </div>
                 </div>
@@ -337,7 +337,7 @@ export default function WidgetsPage() {
                                 the wide widget where you want it.
                             </li>
                             <li>
-                                Rainmeter fetches usage every 15 minutes; the reset countdown
+                                Rainmeter fetches usage every minute; the reset countdown
                                 updates each second. Keep Rainmeter running for the widget to stay
                                 visible.
                             </li>

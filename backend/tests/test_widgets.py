@@ -53,7 +53,7 @@ def test_widget_summary_counts_match_authenticated_filter(client, admin_headers,
     response = client.get("/api/v1/widgets/summary", headers=headers)
     assert response.status_code == 200
     data = response.json()
-    assert data["authenticated_accounts"] == 2
+    assert data["authenticated_accounts"] == 1
     assert data["total_accounts"] == 3
     assert "accounts" not in data
     assert "id" not in data["account"]
@@ -62,7 +62,7 @@ def test_widget_summary_counts_match_authenticated_filter(client, admin_headers,
     assert text.status_code == 200
     lines = text.text.splitlines()
     assert len(lines) == 7
-    assert lines[4:6] == ["2", "3"]
+    assert lines[4:6] == ["1", "3"]
     for path in ["summary", "rainmeter"]:
         assert client.get(f"/api/v1/widgets/{path}").status_code == 401
         assert client.get(f"/api/v1/widgets/{path}", headers=admin_headers).status_code == 401
@@ -160,3 +160,23 @@ def test_widget_matches_dashboard_with_weekly_exhaustion_and_auth_override(clien
     for window in ["five_hour", "weekly"]:
         assert round(widget[f"{window}_used_pct"] * 100, 2) == dashboard[f"{window}_average_pct"]
         assert widget[f"{window}_reset_at"] == dashboard[f"{window}_reset_at"]
+
+
+def test_widget_authenticated_count_excludes_disabled_reauth_and_expired(client, admin_headers, seed_account):
+    from datetime import datetime, timedelta, timezone
+
+    from app.utils.models.api import AccountStatus, ProviderHealth
+    from app.utils.postgres import AccountDb
+    from app.utils.postgres.base import SessionFactory
+
+    ids = [seed_account(f"count-{i}") for i in range(4)]
+    with SessionFactory() as db:
+        rows = [db.get(AccountDb, i) for i in ids]
+        rows[1].status = AccountStatus.DISABLED
+        rows[2].provider_health = ProviderHealth.REAUTH_REQUIRED
+        rows[3].expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+    token = client.post("/api/v1/widgets/token", headers=admin_headers).json()["token"]
+    data = client.get("/api/v1/widgets/summary", headers={"Authorization": "Bearer " + token}).json()
+    assert data["total_accounts"] == 4
+    assert data["authenticated_accounts"] == 1

@@ -1,7 +1,8 @@
-# Widget label correction
+# Widget refresh and authentication counts
 
-- [x] Use exact labels: 5-hour, weekly, Limit resets
-- [x] Validate widget scripts, frontend lint and builds
-- [x] Commit and deploy both proxies; verify live assets
+- [x] Count authenticated accounts only when enabled, not reauth-required, and OAuth expiry is in the future
+- [x] Request one-minute iPhone and Windows refresh intervals
+- [x] Test expired-account count and platform templates
+- [ ] Commit and deploy both proxies (ETA 8 minutes)
 
-Both blue-green deployments completed. Live dashboard bundles and iPhone/Mac/Android/Windows templates verified: exact 5-hour and weekly labels, no mistranscribed labels or consumed suffix. Fourteen script checks, lint and production builds passed in each repository. Independent rollout probes recorded zero failures.
+OS widget schedulers may delay one-minute requests.

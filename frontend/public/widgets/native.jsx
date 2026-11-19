@@ -51,7 +51,7 @@ try {
                 <text
                     font="caption2"
                     color="#98989f"
-                >{`${data.available_accounts} avail · ${data.authenticated_accounts} auth · ${data.total_accounts} total`}</text>
+                >{`${data.available_accounts} available · ${data.authenticated_accounts} authenticated · ${data.total_accounts} total`}</text>
                 <spacer />
                 <text font="caption2" color="#98989f">
                     Updated

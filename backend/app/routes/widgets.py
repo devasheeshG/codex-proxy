@@ -45,7 +45,7 @@ def snapshot(response: Response, authorization: str = Header(default=""), db: Se
         "generated_at": now,
         "total_accounts": len(accounts),
         "available_accounts": sum(rotation.is_usable(a, now) for a in accounts),
-        "authenticated_accounts": sum(bool(a.authenticated_override) or a.provider_health != ProviderHealth.REAUTH_REQUIRED for a in accounts),
+        "authenticated_accounts": pool_quota_metrics(accounts, now)["authenticated_accounts"],
         "accounts": [
             {
                 "id": str(a.id),

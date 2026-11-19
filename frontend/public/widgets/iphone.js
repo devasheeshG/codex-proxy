@@ -66,7 +66,7 @@ try {
     const footer = widget.addStack();
     text(
         footer,
-        `${data.available_accounts} avail · ${data.authenticated_accounts} auth · ${data.total_accounts} total`,
+        `${data.available_accounts} available · ${data.authenticated_accounts} authenticated · ${data.total_accounts} total`,
         9,
     );
     footer.addSpacer();
@@ -81,7 +81,7 @@ try {
     text(widget, "Unable to refresh", 12, "ffbb86");
     text(widget, "Reconnect from the Widgets page.", 9);
 }
-widget.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000);
+widget.refreshAfterDate = new Date(Date.now() + 60 * 1000);
 Script.setWidget(widget);
 if (!config.runsInWidget) await widget.presentMedium();
 Script.complete();

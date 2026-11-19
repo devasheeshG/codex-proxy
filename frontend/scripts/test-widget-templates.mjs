@@ -118,7 +118,7 @@ async function testIphone(mode) {
     assert(rendered);
     if (["expired", "offline"].includes(mode)) assert(values.includes("Unable to refresh"));
     else {
-        assert(values.includes("8 avail · 24 auth · 26 total"));
+        assert(values.includes("8 available · 24 authenticated · 26 total"));
         assert(values.includes("relative age"));
         if (mode === "empty") assert(values.includes("—") && values.includes("0"));
         if (mode === "normal")
@@ -156,7 +156,7 @@ async function testNative(mode) {
     assert(tree);
     if (["expired", "offline"].includes(mode)) assert(output.includes("Unable to refresh"));
     else {
-        assert(output.includes("8 avail · 24 auth · 26 total"));
+        assert(output.includes("8 available · 24 authenticated · 26 total"));
         assert(output.includes('"style":"relative"'));
         if (mode === "normal") assert(output.includes('"tag":"date"'));
         if (mode === "empty") assert(output.includes("—"));
