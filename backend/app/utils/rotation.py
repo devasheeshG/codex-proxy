@@ -12,7 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session, object_session
 
 from app import config
-from app.model_catalog import configured_model_ids
+from app.model_catalog import CATALOG_PROPAGATION_MODELS, configured_model_ids
 from app.utils import crypto, events, oauth, provider_health
 from app.utils.models.api import AccountStatus, ProviderHealth
 from app.utils.postgres import AccountDb, ProxyEventDb, UserDb
@@ -197,7 +197,7 @@ def supports_model(account: AccountDb, model: str) -> Optional[bool]:
     # The Codex gateway can accept newly rolled-out models before its native
     # catalog endpoint advertises them. Keep only explicitly configured,
     # live-verified models routable during that propagation window.
-    if model_ids is not None and model in configured_model_ids() and model == "gpt-6.1-sol" and model not in model_ids:
+    if model_ids is not None and model in configured_model_ids() and model in CATALOG_PROPAGATION_MODELS and model not in model_ids:
         return None
     return None if model_ids is None else model in model_ids
 

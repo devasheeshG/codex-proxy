@@ -20,8 +20,15 @@ DEFAULT_MODEL_IDS: tuple[str, ...] = (
     "gpt-6-sol",
     "gpt-6-luna",
     "gpt-6.1-sol",
+    "gpt-6.1-terra",
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
     "codex-auto-review",
 )
+
+# Newly released gateway models may precede the account catalog rollout.
+CATALOG_PROPAGATION_MODELS = frozenset({"gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol"})
+
 
 # Backwards-compatible import for integrations that used the old constant.
 MODEL_IDS = DEFAULT_MODEL_IDS

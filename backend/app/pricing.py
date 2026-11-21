@@ -7,6 +7,9 @@ from typing import Dict, Optional
 # billed at these rates; the dashboard uses them only as an approximate API
 # equivalent. Keep this table aligned with https://developers.openai.com/api/docs/pricing.
 PRICING: Dict[str, Dict[str, float]] = {
+    "gpt-6.2-astra": {"input": 8.0, "cached_input": 0.4, "cache_write": 10.0, "output": 40.0},
+    "gpt-6.2-sol": {"input": 2.0, "cached_input": 0.1, "cache_write": 2.5, "output": 10.0},
+    "gpt-6.1-terra": {"input": 1.0, "cached_input": 0.05, "cache_write": 1.25, "output": 5.0},
     "gpt-6-astra": {"input": 10.0, "cached_input": 1.0, "cache_write": 12.5, "output": 50.0},
     "gpt-6-sol": {"input": 2.0, "cached_input": 0.2, "cache_write": 2.5, "output": 10.0},
     "gpt-6-luna": {"input": 0.1, "cached_input": 0.01, "cache_write": 0.125, "output": 0.5},

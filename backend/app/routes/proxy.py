@@ -1762,14 +1762,15 @@ async def proxy_responses(
             if operation == "create":
                 request_reasoning = usage.reasoning_level_from_request(parsed_request)
                 if request_reasoning is None:
+                    default_effort = "medium" if str(request_model).lower() in {"gpt-6.2-astra", "gpt-6.2-sol"} else "none"
                     reasoning = parsed_request.get("reasoning")
                     if reasoning is None:
-                        parsed_request["reasoning"] = {"effort": "none"}
-                        request_reasoning = "none"
+                        parsed_request["reasoning"] = {"effort": default_effort}
+                        request_reasoning = default_effort
                         request_changed = True
                     elif isinstance(reasoning, Mapping):
-                        parsed_request["reasoning"] = {**reasoning, "effort": "none"}
-                        request_reasoning = "none"
+                        parsed_request["reasoning"] = {**reasoning, "effort": default_effort}
+                        request_reasoning = default_effort
                         request_changed = True
                 request_mode = request_policy.request_mode_from_request(parsed_request)
                 # ChatGPT subscription inference never supports server-side response
