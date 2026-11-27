@@ -531,19 +531,6 @@ def apply_usage_probe(account: AccountDb, usage: Mapping[str, object]) -> bool:
     return bool(usage.get("limit_reached", False))
 
 
-def _reset_credit_expiry(raw: object) -> Optional[datetime]:
-    if isinstance(raw, datetime):
-        parsed = raw
-    elif isinstance(raw, str):
-        try:
-            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        except ValueError:
-            return None
-    else:
-        return None
-    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
-
-
 def auto_redeem_weekly_reset(
     db: Session,
     account: AccountDb,
@@ -603,24 +590,14 @@ def auto_redeem_weekly_reset(
         db.commit()
         return False
 
-    now = datetime.now(timezone.utc)
     reset_data = oauth.list_reset_credits(
         access_token,
         locked.chatgpt_account_id,
         **_provider_call_kwargs(egress_target),
     )
     locked.reset_credits_available = int(reset_data.get("available_count") or 0)
-    candidates = []
-    for credit in reset_data.get("credits") or []:
-        if not isinstance(credit, Mapping) or credit.get("status") != "available":
-            continue
-        if credit.get("is_supported_by_plan") is False or not isinstance(credit.get("id"), str):
-            continue
-        expires_at = _reset_credit_expiry(credit.get("expires_at"))
-        if expires_at is not None and expires_at <= now:
-            continue
-        candidates.append((expires_at is None, expires_at or datetime.max.replace(tzinfo=timezone.utc), credit["id"]))
-    if not candidates:
+    credit = oauth.earliest_reset_credit(reset_data["credits"], now=datetime.now(timezone.utc))
+    if credit is None:
         # No valid, supported, unexpired credit remains on this account.
         # Let recovery consider the next eligible priority group.
         locked.reset_credits_available = 0
@@ -631,7 +608,7 @@ def auto_redeem_weekly_reset(
     if pool_has_capacity(db, model=model) or not recovery or recovery[0].id != locked.id:
         db.commit()
         return False
-    _, _, credit_id = min(candidates)
+    credit_id, _ = credit
     redeem_request_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"codex-proxy:auto-weekly-reset:{locked.id}:{credit_id}"))
     result = oauth.consume_reset_credit(
         access_token,

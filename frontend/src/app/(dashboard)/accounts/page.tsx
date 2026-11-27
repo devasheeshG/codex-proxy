@@ -10,6 +10,7 @@ import {
     OAuthStartResponse,
     ProviderHealth,
     RateLimitResetCredit,
+    RateLimitResetCreditsResponse,
 } from "@/lib/types";
 import { formatCountdown, formatDateTime, formatUsd, tierLabel } from "@/lib/format";
 import {
@@ -1529,8 +1530,7 @@ function LimitResetModal({
     onClose: () => void;
     onChanged: (account: Account) => void;
 }) {
-    const [credits, setCredits] = useState<RateLimitResetCredit[] | null>(null);
-    const [available, setAvailable] = useState(account.reset_credits_available);
+    const [resetCredits, setResetCredits] = useState<RateLimitResetCreditsResponse | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [result, setResult] = useState<string | null>(null);
@@ -1539,8 +1539,7 @@ function LimitResetModal({
         setError(null);
         try {
             const response = await api.limitResets(account.id);
-            setCredits(response.credits);
-            setAvailable(response.available_count);
+            setResetCredits(response);
         } catch (err) {
             setError(err instanceof Error ? err.message : "Could not load limit resets.");
         }
@@ -1550,7 +1549,7 @@ function LimitResetModal({
         void load();
     }, [load]);
 
-    const consume = async (creditId?: string) => {
+    const consume = async (creditId: string) => {
         setBusy(true);
         setError(null);
         setResult(null);
@@ -1570,16 +1569,22 @@ function LimitResetModal({
             await load();
             onChanged(response.account);
         } catch (err) {
+            if (err instanceof ApiError && err.status === 409) await load();
             setError(err instanceof Error ? err.message : "Limit reset failed.");
         } finally {
             setBusy(false);
         }
     };
 
-    const availableCredits = credits?.filter((credit) => credit.status === "available") ?? [];
+    const available = resetCredits?.available_count ?? account.reset_credits_available;
+    const availableCredits =
+        resetCredits?.credits.filter((credit) => credit.status === "available") ?? [];
+    const nextCredit = availableCredits.find(
+        (credit) => credit.id === resetCredits?.next_credit_id,
+    );
     const usageEligible =
         account.weekly_used_pct !== null && account.weekly_used_pct > LIMIT_RESET_MIN_WEEKLY_USAGE;
-    const hasExpiringCredit = availableCredits.some(resetCreditExpiresSoon);
+    const hasExpiringCredit = nextCredit !== undefined && resetCreditExpiresSoon(nextCredit);
 
     return (
         <Modal title={`Limit resets · ${account.label}`} onClose={onClose} widthClass="max-w-xl">
@@ -1592,15 +1597,15 @@ function LimitResetModal({
                 {!usageEligible ? (
                     <div className="border-ink-600 bg-ink-900 text-fog-300 rounded-md border p-3 text-sm">
                         {hasExpiringCredit
-                            ? "Weekly usage is not above 90%, but resets expiring within 12 hours can be redeemed."
-                            : "Weekly usage must be above 90%. Redemption is otherwise available only for resets expiring within 12 hours."}
+                            ? "Weekly usage is not above 90%, but the next reset expires within 12 hours and can be redeemed."
+                            : "Weekly usage must be above 90%. You can also redeem the next reset when it expires within 12 hours."}
                     </div>
                 ) : null}
                 <div className="flex items-center justify-between">
                     <span className="text-fog-300 text-sm">Available credits</span>
                     <Badge tone={available > 0 ? "good" : "neutral"}>{available}</Badge>
                 </div>
-                {credits === null && !error ? (
+                {resetCredits === null && !error ? (
                     <LoadingState label="Loading reset credits…" />
                 ) : null}
                 {availableCredits.map((credit) => (
@@ -1613,36 +1618,25 @@ function LimitResetModal({
                         ) : null}
                         <div className="text-fog-400 mt-2 flex items-center justify-between text-[11px]">
                             <span>Expires {formatDateTime(credit.expires_at)}</span>
-                            <Button
-                                variant="primary"
-                                disabled={
-                                    busy ||
-                                    (!usageEligible && !resetCreditExpiresSoon(credit)) ||
-                                    credit.is_supported_by_plan === false
-                                }
-                                onClick={() => void consume(credit.id)}
-                            >
-                                {busy ? <Spinner /> : null}{" "}
-                                {credit.is_supported_by_plan === false
-                                    ? "Not supported by this plan"
-                                    : "Redeem this reset"}
-                            </Button>
+                            {credit.id === nextCredit?.id ? (
+                                <Button
+                                    variant="primary"
+                                    disabled={busy || (!usageEligible && !hasExpiringCredit)}
+                                    onClick={() => void consume(credit.id)}
+                                >
+                                    {busy ? <Spinner /> : null} Redeem this reset
+                                </Button>
+                            ) : null}
                         </div>
                     </div>
                 ))}
-                {credits && availableCredits.length === 0 ? (
-                    <p className="text-fog-400 text-sm">
-                        No individually selectable reset is available.
-                    </p>
+                {resetCredits && !nextCredit ? (
+                    <p className="text-fog-400 text-sm">No reset can be selected for redemption.</p>
                 ) : null}
-                {available > 0 && availableCredits.length === 0 ? (
-                    <Button
-                        variant="primary"
-                        disabled={busy || !usageEligible}
-                        onClick={() => void consume()}
-                    >
-                        {busy ? <Spinner /> : null} Redeem available reset
-                    </Button>
+                {nextCredit && availableCredits.length > 1 ? (
+                    <p className="text-fog-400 text-sm">
+                        The earliest expiring reset must be redeemed first.
+                    </p>
                 ) : null}
                 {result ? <div className="text-good-500 text-sm">{result}</div> : null}
                 {error ? <div className="text-bad-500 text-sm">{error}</div> : null}

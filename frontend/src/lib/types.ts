@@ -360,6 +360,7 @@ export interface RateLimitResetCredit {
 export interface RateLimitResetCreditsResponse {
     available_count: number;
     credits: RateLimitResetCredit[];
+    next_credit_id: string | null;
 }
 
 export interface ConsumeLimitResetResponse {

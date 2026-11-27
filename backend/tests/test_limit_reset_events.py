@@ -16,8 +16,15 @@ def reset_events():
         return db.query(ProxyEventDb).filter_by(event_type="account.limit_reset").all()
 
 
+@pytest.fixture
+def manual_reset_credits(monkeypatch):
+    monkeypatch.setattr(
+        accounts.oauth, "list_reset_credits", lambda *a, **kw: {"available_count": 1, "credits": [{"id": "credit-1", "status": "available"}]}
+    )
+
+
 @pytest.mark.parametrize("refresh_fails", [False, True])
-def test_manual_redemption_is_logged_even_if_refresh_fails(client, admin_headers, seed_account, monkeypatch, refresh_fails):
+def test_manual_redemption_is_logged_even_if_refresh_fails(client, admin_headers, seed_account, monkeypatch, refresh_fails, manual_reset_credits):
     account_id = seed_account("reset-audit", weekly_used_pct=0.95)
     probes = []
 
@@ -55,7 +62,7 @@ def test_manual_redemption_is_logged_even_if_refresh_fails(client, admin_headers
 
 
 @pytest.mark.parametrize("code", ["already_redeemed", "nothing_to_reset", "no_credit"])
-def test_noop_reset_does_not_log_another_consumption(client, admin_headers, seed_account, monkeypatch, code):
+def test_noop_reset_does_not_log_another_consumption(client, admin_headers, seed_account, monkeypatch, code, manual_reset_credits):
     account_id = seed_account("noop-reset", weekly_used_pct=0.95)
     monkeypatch.setattr(accounts, "_probe_account", lambda *a, **kw: None)
     monkeypatch.setattr(accounts.oauth, "consume_reset_credit", lambda *a, **kw: {"code": code, "windows_reset": 0, "idempotency_key": "replay"})
@@ -64,7 +71,7 @@ def test_noop_reset_does_not_log_another_consumption(client, admin_headers, seed
     assert reset_events() == []
 
 
-def test_logging_failure_does_not_break_redemption(client, admin_headers, seed_account, monkeypatch):
+def test_logging_failure_does_not_break_redemption(client, admin_headers, seed_account, monkeypatch, manual_reset_credits):
     account_id = seed_account("logging-unavailable", weekly_used_pct=0.95)
     monkeypatch.setattr(accounts, "_probe_account", lambda *a, **kw: None)
     monkeypatch.setattr(accounts.oauth, "consume_reset_credit", lambda *a, **kw: {"code": "reset", "windows_reset": 1, "idempotency_key": "reset"})

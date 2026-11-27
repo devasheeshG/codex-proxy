@@ -194,6 +194,7 @@ class RateLimitResetCredit(BaseModel):
 class RateLimitResetCreditsResponse(BaseModel):
     available_count: int
     credits: List[RateLimitResetCredit]
+    next_credit_id: Optional[str] = None
 
 
 class ConsumeLimitResetRequest(BaseModel):

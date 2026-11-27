@@ -28,7 +28,6 @@ from app.utils.models.api import (
     ListEgressTargetsResponse,
     OAuthCompleteRequest,
     OAuthStartResponse,
-    RateLimitResetCredit,
     RateLimitResetCreditsResponse,
     ReauthCompleteRequest,
     ReorderAccountsRequest,
@@ -157,23 +156,15 @@ def _identity_commit(db: Session) -> None:
         ) from exc
 
 
-def _reset_credit_expires_soon(
-    credit: RateLimitResetCredit,
-    *,
-    now: datetime | None = None,
-) -> bool:
-    """Return whether an available, supported reset will expire in under 12 hours."""
-    if credit.status != "available" or credit.is_supported_by_plan is False or credit.expires_at is None:
-        return False
-    current = now or datetime.now(timezone.utc)
-    expires_at = credit.expires_at
-    if expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
-    return current < expires_at < current + _LIMIT_RESET_EXPIRY_WINDOW
+def _reset_credit_expires_soon(expires_at: datetime | None, *, now: datetime) -> bool:
+    return expires_at is not None and now < expires_at < now + _LIMIT_RESET_EXPIRY_WINDOW
 
 
-def _account_or_404(db: Session, account_id: uuid.UUID) -> AccountDb:
-    account = db.query(AccountDb).filter(AccountDb.id == account_id).first()
+def _account_or_404(db: Session, account_id: uuid.UUID, *, lock: bool = False) -> AccountDb:
+    query = db.query(AccountDb).filter(AccountDb.id == account_id)
+    if lock:
+        query = query.populate_existing().with_for_update()
+    account = query.first()
     if account is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
     return account
@@ -622,7 +613,8 @@ def list_limit_resets(
     account.reset_credits_available = data["available_count"]
     account.updated_at = datetime.now(timezone.utc)
     db.commit()
-    return RateLimitResetCreditsResponse.model_validate(data)
+    credit = oauth.earliest_reset_credit(data["credits"], now=datetime.now(timezone.utc))
+    return RateLimitResetCreditsResponse(**data, next_credit_id=credit[0] if credit is not None else None)
 
 
 @router.post("/{account_id}/limit-resets/consume", response_model=ConsumeLimitResetResponse)
@@ -637,49 +629,57 @@ def consume_limit_reset(
     try:
         target = _account_egress_target(account)
         access_token = rotation.ensure_fresh_token(db, account, egress_target=target)
+    except provider_health.ProviderReauthenticationRequired as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        provider_health.persist_failure(db, account.id, exc)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Could not authenticate to verify the limit reset.") from exc
+
+    # Token refresh can commit. Acquire the same row lock as automatic recovery
+    # afterward, and hold it through usage verification and redemption.
+    account = _account_or_404(db, account_id, lock=True)
+    try:
         _probe_account(account, access_token, egress_target=target)
-        db.commit()
+        if not account.chatgpt_account_id:
+            raise provider_health.ProviderReauthenticationRequired("The account identity is incomplete. Re-authenticate this account.")
+        reset_data = oauth.list_reset_credits(access_token, account.chatgpt_account_id, **egress.provider_call_kwargs(target))
     except provider_health.ProviderReauthenticationRequired as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         provider_health.persist_failure(db, account.id, exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Could not verify current Codex usage windows; the limit reset was not consumed: {exc}",
+            detail="Could not verify current Codex usage and reset credits. No reset was consumed.",
         ) from exc
-    credit_id = request.credit_id
+
+    now = datetime.now(timezone.utc)
+    credit = oauth.earliest_reset_credit(reset_data["credits"], now=now)
+    account.reset_credits_available = reset_data["available_count"]
     weekly_usage = account.weekly_used_pct
-    if weekly_usage is None or weekly_usage <= _LIMIT_RESET_MIN_WEEKLY_USAGE:
-        try:
-            if not account.chatgpt_account_id:
-                raise provider_health.ProviderReauthenticationRequired("The account identity is incomplete. Re-authenticate this account.")
-            reset_data = oauth.list_reset_credits(
-                access_token,
-                account.chatgpt_account_id,
-                **egress.provider_call_kwargs(target),
-            )
-            reset_credits = RateLimitResetCreditsResponse.model_validate(reset_data).credits
-        except provider_health.ProviderReauthenticationRequired as exc:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001
-            provider_health.persist_failure(db, account.id, exc)
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Could not verify the limit reset's expiration; it was not consumed: {exc}",
-            ) from exc
-        expiring_credit = next(
-            (credit for credit in reset_credits if (credit_id is None or credit.id == credit_id) and _reset_credit_expires_soon(credit)),
-            None,
+    if (weekly_usage is None or weekly_usage <= _LIMIT_RESET_MIN_WEEKLY_USAGE) and (
+        credit is None or not _reset_credit_expires_soon(credit[1], now=now)
+    ):
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Weekly Codex usage must be above 90%, or the selected limit reset must expire within 12 hours.",
         )
-        if expiring_credit is None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Weekly Codex usage must be above 90%, or the selected limit reset must expire within 12 hours.",
-            )
-        credit_id = expiring_credit.id
+    if request.credit_id is not None and (credit is None or request.credit_id != credit[0]):
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Only the available limit reset with the earliest expiration can be redeemed."
+        )
+    if credit is None:
+        db.commit()
+        return ConsumeLimitResetResponse(
+            account=_build_account(db, account),
+            code="no_credit",
+            windows_reset=0,
+            idempotency_key=request.idempotency_key or str(uuid.uuid4()),
+        )
+
+    credit_id, _ = credit
     try:
-        if not account.chatgpt_account_id:
-            raise provider_health.ProviderReauthenticationRequired("The account identity is incomplete. Re-authenticate this account.")
         consume_kwargs = {
             "credit_id": credit_id,
             "idempotency_key": request.idempotency_key,

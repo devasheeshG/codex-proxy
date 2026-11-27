@@ -418,6 +418,42 @@ def list_reset_credits(
     }
 
 
+def _reset_credit_expiry(raw: object) -> Optional[datetime]:
+    if isinstance(raw, datetime):
+        parsed = raw
+    elif isinstance(raw, str):
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+
+
+def earliest_reset_credit(credits: list, *, now: datetime) -> tuple[str, datetime | None] | None:
+    """Select the first supported, unexpired credit by expiry, then ID."""
+    candidates = []
+    for credit in credits:
+        if not isinstance(credit, Mapping) or credit.get("status") != "available" or credit.get("is_supported_by_plan") is False:
+            continue
+        credit_id = credit.get("id")
+        if not isinstance(credit_id, str) or not credit_id:
+            continue
+        raw_expiry = credit.get("expires_at")
+        expiry = _reset_credit_expiry(raw_expiry)
+        if raw_expiry is not None and expiry is None:
+            # The provider supplied a date we cannot order safely.
+            return None
+        if expiry is not None and expiry <= now:
+            continue
+        candidates.append((expiry or datetime.max.replace(tzinfo=timezone.utc), credit_id, expiry))
+    if not candidates:
+        return None
+    _, credit_id, expiry = min(candidates, key=lambda credit: (credit[0], credit[1]))
+    return credit_id, expiry
+
+
 def consume_reset_credit(
     access_token: str,
     account_id: str,

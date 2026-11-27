@@ -6,6 +6,7 @@ import json
 import uuid
 
 import httpx
+import pytest
 import respx
 
 from app.routes.proxy import _is_upstream_internal_auth_failure
@@ -1219,34 +1220,84 @@ def test_limit_reset_is_blocked_at_exactly_ninety_percent_weekly(
     consume.assert_not_called()
 
 
-def test_limit_reset_is_allowed_above_ninety_percent_weekly(client, admin_headers, seed_account):
-    from unittest.mock import patch
+@pytest.mark.parametrize("weekly_usage", [0.901, 0.25])
+@pytest.mark.parametrize("choose_explicitly", [True, False])
+def test_manual_limit_reset_only_redeems_earliest_eligible_credit(client, admin_headers, seed_account, monkeypatch, weekly_usage, choose_explicitly):
+    from datetime import datetime, timedelta, timezone
+    from unittest.mock import Mock
 
-    account_id = seed_account("weekly-reset", five_hour_used_pct=0.0, weekly_used_pct=0.901)
-    with (
-        patch("app.routes.accounts._probe_account"),
-        patch(
-            "app.routes.accounts.oauth.consume_reset_credit",
-            return_value={
-                "code": "reset",
-                "windows_reset": 1,
-                "idempotency_key": "request-1",
-            },
-        ) as consume,
-    ):
-        response = client.post(
-            f"/api/v1/accounts/{account_id}/limit-resets/consume",
-            headers=admin_headers,
-            json={"credit_id": "weekly-credit", "idempotency_key": "request-1"},
-        )
+    from app.routes import accounts
 
-    assert response.status_code == 200
-    consume.assert_called_once_with(
-        "upstream-access-token",
-        "chatgpt-weekly-reset",
-        credit_id="weekly-credit",
-        idempotency_key="request-1",
+    account_id = seed_account("weekly-reset", weekly_used_pct=weekly_usage)
+    now = datetime.now(timezone.utc)
+
+    def credit(credit_id, hours, **flags):
+        return {
+            "id": credit_id,
+            "status": "available",
+            "reset_type": "codex",
+            "granted_at": now - timedelta(days=2),
+            "expires_at": (now + timedelta(hours=hours)).isoformat() if hours is not None else None,
+            **flags,
+        }
+
+    credits = [
+        credit("later", 10),
+        credit("expired", -1),
+        credit("unsupported", 1, is_supported_by_plan=False),
+        credit("used", 2, status="redeemed"),
+        credit("untimed", None),
+        credit("same-expiry", 4),
+        credit("first", 4),
+    ]
+    monkeypatch.setattr(accounts, "_probe_account", lambda *args, **kwargs: None)
+    fetch = Mock(return_value={"available_count": 4, "credits": credits})
+    consume = Mock(return_value={"code": "reset", "windows_reset": 1, "idempotency_key": "request-1"})
+    monkeypatch.setattr(accounts.oauth, "list_reset_credits", fetch)
+    monkeypatch.setattr(accounts.oauth, "consume_reset_credit", consume)
+
+    url = f"/api/v1/accounts/{account_id}/limit-resets"
+    listed = client.get(url, headers=admin_headers)
+    assert listed.status_code == 200
+    assert listed.json()["next_credit_id"] == "first"
+    rejected = client.post(f"{url}/consume", headers=admin_headers, json={"credit_id": "later"})
+    assert rejected.status_code == 409
+    assert "earliest expiration" in rejected.json()["detail"]
+    consume.assert_not_called()
+
+    body = {"idempotency_key": "request-1"}
+    if choose_explicitly:
+        body["credit_id"] = "first"
+    response = client.post(f"{url}/consume", headers=admin_headers, json=body)
+    assert response.status_code == 200, response.text
+    consume.assert_called_once_with("upstream-access-token", "chatgpt-weekly-reset", credit_id="first", idempotency_key="request-1")
+    assert fetch.call_count == 3
+
+
+def test_manual_limit_reset_rejects_stale_selection(client, admin_headers, seed_account, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from unittest.mock import Mock
+
+    from app.routes import accounts
+
+    account_id = seed_account("stale-selection", weekly_used_pct=0.95)
+    now = datetime.now(timezone.utc)
+    first = {"id": "first", "status": "available", "reset_type": "codex", "granted_at": now, "expires_at": now + timedelta(hours=2)}
+    later = {**first, "id": "later", "expires_at": now + timedelta(hours=4)}
+    monkeypatch.setattr(accounts, "_probe_account", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        accounts.oauth,
+        "list_reset_credits",
+        Mock(side_effect=[{"available_count": 2, "credits": [first, later]}, {"available_count": 1, "credits": [later]}]),
     )
+    consume = Mock()
+    monkeypatch.setattr(accounts.oauth, "consume_reset_credit", consume)
+
+    url = f"/api/v1/accounts/{account_id}/limit-resets"
+    assert client.get(url, headers=admin_headers).json()["next_credit_id"] == "first"
+    response = client.post(f"{url}/consume", headers=admin_headers, json={"credit_id": "first"})
+    assert response.status_code == 409
+    consume.assert_not_called()
 
 
 def test_limit_reset_expiring_within_twelve_hours_bypasses_weekly_usage_guard(
@@ -1300,23 +1351,12 @@ def test_limit_reset_expiry_exception_excludes_expired_and_exactly_twelve_hour_c
     from datetime import datetime, timedelta, timezone
 
     from app.routes.accounts import _reset_credit_expires_soon
-    from app.utils.models.api import RateLimitResetCredit
 
     now = datetime.now(timezone.utc)
 
-    def credit(expires_at):
-        return RateLimitResetCredit(
-            id="credit",
-            reset_type="codex",
-            status="available",
-            is_supported_by_plan=True,
-            granted_at=now - timedelta(days=1),
-            expires_at=expires_at,
-        )
-
-    assert _reset_credit_expires_soon(credit(now + timedelta(hours=11, minutes=59)), now=now)
-    assert not _reset_credit_expires_soon(credit(now + timedelta(hours=12)), now=now)
-    assert not _reset_credit_expires_soon(credit(now - timedelta(seconds=1)), now=now)
+    assert _reset_credit_expires_soon(now + timedelta(hours=11, minutes=59), now=now)
+    assert not _reset_credit_expires_soon(now + timedelta(hours=12), now=now)
+    assert not _reset_credit_expires_soon(now - timedelta(seconds=1), now=now)
 
 
 @respx.mock

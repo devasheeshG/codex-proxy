@@ -473,10 +473,10 @@ export const api = {
     limitResets(id: string) {
         return request<RateLimitResetCreditsResponse>(`/v1/accounts/${id}/limit-resets`);
     },
-    consumeLimitReset(id: string, creditId?: string) {
+    consumeLimitReset(id: string, creditId: string) {
         return request<ConsumeLimitResetResponse>(`/v1/accounts/${id}/limit-resets/consume`, {
             method: "POST",
-            body: { credit_id: creditId || null, idempotency_key: crypto.randomUUID() },
+            body: { credit_id: creditId, idempotency_key: crypto.randomUUID() },
         });
     },
 
