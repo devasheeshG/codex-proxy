@@ -33,3 +33,7 @@ The Codex catalog now declares one canonical current GPT family set for GPT-6.2 
 The Claude Code Proxy has a separate Anthropic model catalog and Messages upstream. GPT IDs are not added to that catalog because they cannot be executed by its provider endpoint.
 
 Sources: [OpenAI model selection](https://developers.openai.com/api/docs/guides/model-selection), [OpenAI changelog](https://developers.openai.com/api/docs/changelog), [OpenAI model catalog](https://developers.openai.com/api/docs/models/all).
+
+## November 29, 2026 provider catalog audit
+
+The official OpenAI flagship catalog was rechecked. Codex Proxy already contains the current GPT family IDs `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-luna`, `gpt-6-astra`, and `gpt-6-sol`, with pricing and catalog propagation coverage.
