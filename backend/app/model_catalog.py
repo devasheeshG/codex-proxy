@@ -11,6 +11,17 @@ from collections.abc import Iterable
 from app.config import get_settings
 from app.utils import request_policy
 
+CURRENT_GPT_MODEL_IDS: tuple[str, ...] = (
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
+    "gpt-6.1-terra",
+    "gpt-6.1-sol",
+    "gpt-6-luna",
+    "gpt-6-astra",
+    "gpt-6-sol",
+)
+
+
 DEFAULT_MODEL_IDS: tuple[str, ...] = (
     "gpt-5.5",
     "gpt-5.6-luna",
@@ -27,7 +38,7 @@ DEFAULT_MODEL_IDS: tuple[str, ...] = (
 )
 
 # Newly released gateway models may precede the account catalog rollout.
-CATALOG_PROPAGATION_MODELS = frozenset({"gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol"})
+CATALOG_PROPAGATION_MODELS = frozenset(CURRENT_GPT_MODEL_IDS)
 
 
 # Backwards-compatible import for integrations that used the old constant.

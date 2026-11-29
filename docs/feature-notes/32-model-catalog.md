@@ -24,3 +24,12 @@ GPT-6.2 requests with omitted reasoning effort default to `medium`, because thes
 New price rows use Standard short-context rates and 30-minute cache writes, consistent with the existing API-equivalent estimate. These estimates do not include long-context or service-tier premiums.
 
 Sources: [OpenAI model catalog](https://developers.openai.com/api/docs/models/all), [Astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra), [Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol), [Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra), [pricing](https://developers.openai.com/api/docs/pricing).
+
+
+## November 29, 2026 GPT family sync
+
+The Codex catalog now declares one canonical current GPT family set for GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra, GPT-6.1 Sol, GPT-6 Luna, GPT-6 Astra, and GPT-6 Sol. The same set is used when an account’s cached upstream catalog is still catching up, so model validation and account selection remain aligned.
+
+The Claude Code Proxy has a separate Anthropic model catalog and Messages upstream. GPT IDs are not added to that catalog because they cannot be executed by its provider endpoint.
+
+Sources: [OpenAI model selection](https://developers.openai.com/api/docs/guides/model-selection), [OpenAI changelog](https://developers.openai.com/api/docs/changelog), [OpenAI model catalog](https://developers.openai.com/api/docs/models/all).

@@ -1,5 +1,5 @@
 from app.config import get_settings
-from app.model_catalog import DEFAULT_MODEL_IDS, codex_catalog, configured_model_ids
+from app.model_catalog import CURRENT_GPT_MODEL_IDS, DEFAULT_MODEL_IDS, codex_catalog, configured_model_ids
 from app.utils.request_policy import DEFAULT_CONTEXT_WINDOW, EXTENDED_CONTEXT_AUTO_COMPACT_TOKEN_LIMIT, EXTENDED_CONTEXT_WINDOW
 
 
@@ -39,3 +39,10 @@ def test_context_catalog_is_per_user_and_explicit():
     assert extended["models"][0]["context_window"] == EXTENDED_CONTEXT_WINDOW
     assert extended["models"][0]["max_context_window"] == EXTENDED_CONTEXT_WINDOW
     assert extended["models"][0]["auto_compact_token_limit"] == EXTENDED_CONTEXT_AUTO_COMPACT_TOKEN_LIMIT
+
+
+def test_current_gpt_family_is_complete_and_priced():
+    from app import pricing
+
+    assert set(CURRENT_GPT_MODEL_IDS) <= set(DEFAULT_MODEL_IDS)
+    assert all(pricing.rates_for(model) is not None for model in CURRENT_GPT_MODEL_IDS)
