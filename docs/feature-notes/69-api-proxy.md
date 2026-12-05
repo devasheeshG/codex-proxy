@@ -2,6 +2,8 @@
 
 This note documents the inference proxy api behavior in the Codex Proxy. It is intentionally small so operators and contributors can find one decision without searching the entire README.
 
+Model overrides are resolved once per request before account selection. The effective model is used for subscription-account requests and API fallback request bodies, while response metadata is restored to the model the user requested. Regression coverage exists for both paths.
+
 ## Operational contract
 
 - Keep the behavior observable in structured logs and the dashboard when it affects a live request.

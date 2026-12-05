@@ -133,6 +133,44 @@ def test_proxy_uses_fallback_only_when_subscription_pool_cannot_serve(
 
 
 @respx.mock
+def test_user_model_override_is_applied_before_api_fallback(
+    client,
+    admin_headers,
+):
+    _create(client, admin_headers, monthly_spend_limit_usd=1.0)
+    created = client.post(
+        "/api/v1/users",
+        headers=admin_headers,
+        json={
+            "name": "fallback-model-override-user",
+            "fallback_enabled": True,
+            "model_overrides": {"gpt-6-astra": "gpt-6-sol"},
+        },
+    )
+    assert created.status_code == 201, created.text
+    user_id = created.json()["user"]["id"]
+    key_response = client.post(f"/api/v1/users/{user_id}/keys", headers=admin_headers, json={"label": "override-key"})
+    assert key_response.status_code == 201, key_response.text
+
+    route = respx.post("https://fallback.example/v1/responses").mock(
+        return_value=httpx.Response(
+            200,
+            content=_completed_sse(model="gpt-6-sol"),
+            headers={"content-type": "text/event-stream", "x-request-id": "fallback-override-request"},
+        )
+    )
+
+    response = client.post(
+        "/api/v1/responses",
+        headers={"Authorization": f"Bearer {key_response.json()['secret']}"},
+        json={"model": "gpt-6-astra", "input": "Reply OK", "max_output_tokens": 8},
+    )
+
+    assert response.status_code == 200, response.text
+    assert json.loads(route.calls[0].request.content)["model"] == "gpt-6-sol"
+
+
+@respx.mock
 def test_exhausted_fallback_spend_cap_prevents_more_requests(
     client,
     admin_headers,
