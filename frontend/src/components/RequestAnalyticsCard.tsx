@@ -23,12 +23,13 @@ import {
 } from "@/lib/requestAnalytics";
 import { STACK_COLORS } from "@/components/Charts";
 
-type View = "tps" | "models" | "users" | "failures";
+type View = "tps" | "models" | "users" | "failures" | "fallbacks";
 const VIEWS: { value: View; label: string }[] = [
     { value: "tps", label: "TPS" },
     { value: "models", label: "Requests by model" },
     { value: "users", label: "Requests by user" },
     { value: "failures", label: "Failure rate by user" },
+    { value: "fallbacks", label: "Fallback rate by user" },
 ];
 const AXIS = "var(--color-chart-axis)";
 const GRID = "var(--color-chart-grid)";
@@ -63,8 +64,9 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
     const [hidden, setHidden] = useState<Set<string>>(new Set());
     const id = useId();
     const hourly = activity.granularity === "hour";
-    const userView = view === "users" || view === "failures";
+    const userView = view === "users" || view === "failures" || view === "fallbacks";
     const failureView = view === "failures";
+    const fallbackView = view === "fallbacks";
     const outcomeBuckets = useMemo(
         () =>
             failureView
@@ -85,9 +87,9 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                         .map(([key, counts]) => [key, counts.failed / counts.total]),
                 ),
             );
-        return activity.points.map((point) =>
-            view === "tps" ? point.model_tps : point.requests_by_model,
-        );
+        if (view === "fallbacks")
+            return activity.points.map((point) => point.fallback_requests_by_user ?? {});
+        return activity.points.map((point) => view === "tps" ? point.model_tps : point.requests_by_model);
     }, [activity, outcomeBuckets, view]);
 
     const series = useMemo(() => {
@@ -137,7 +139,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
             series,
             view === "tps" || failureView ? null : 0,
         ),
-        outcomes: outcomeBuckets[index],
+        outcomes: failureView ? outcomeBuckets[index] : undefined,
     }));
     return (
         <section
@@ -365,7 +367,9 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                             ? "No TPS measurements in this range."
                             : failureView
                               ? "No finalized requests in this range."
-                              : "No requests in this range."}
+                              : fallbackView
+                                ? "No fallback requests in this range."
+                                : "No requests in this range."}
                     </div>
                 )}
             </div>

@@ -131,6 +131,31 @@ def _request_outcome_rows(db: Session, rng: TimeRange, start: datetime, end: dat
     ).all()
 
 
+def _fallback_rows(db: Session, rng: TimeRange, start: datetime, end: datetime, granularity: str):
+    event = ProxyEventDb
+    rows = (
+        select(event.request_id, event.user_id, event.created_at)
+        .where(
+            event.event_type == "fallback.attempt",
+            event.user_id.is_not(None),
+            event.created_at >= start,
+            event.created_at < end,
+            *([event.user_id == rng.user_id] if rng.user_id is not None else []),
+            *([func.json_extract_path_text(cast(event.metadata_json, JSON), "model") == rng.model.strip()] if rng.model else []),
+        )
+        .distinct(event.request_id)
+        .order_by(event.request_id, event.created_at, event.id)
+        .cte("fallback_requests")
+    )
+    bucket = func.date_trunc(granularity, rows.c.created_at)
+    return db.execute(
+        select(bucket.label("bucket"), rows.c.user_id, UserDb.name, func.count().label("requests"))
+        .select_from(rows)
+        .join(UserDb, UserDb.id == rows.c.user_id)
+        .group_by(bucket, rows.c.user_id, UserDb.name)
+    ).all()
+
+
 def _scope_clauses(
     start: Optional[datetime],
     end: Optional[datetime],
@@ -402,6 +427,11 @@ def activity(
         uid = str(row.user_id)
         request_outcomes.setdefault(key(row.bucket), {})[uid] = {"failed": row.failed, "total": row.total}
         user_names.setdefault(uid, row.name)
+    fallback_counts = {}
+    for row in _fallback_rows(db, rng, start, end, granularity):
+        uid = str(row.user_id)
+        fallback_counts.setdefault(key(row.bucket), {})[uid] = int(row.requests)
+        user_names.setdefault(uid, row.name)
 
     def distribution_values(row, side):
         if row is None or not row.samples:
@@ -423,6 +453,7 @@ def activity(
                 requests_by_model=model_counts.get(bucket_key, {}),
                 requests_by_user=user_counts.get(bucket_key, {}),
                 request_outcomes_by_user=request_outcomes.get(bucket_key, {}),
+                fallback_requests_by_user=fallback_counts.get(bucket_key, {}),
                 input_distribution=distribution_values(row, "input"),
                 output_distribution=distribution_values(row, "output"),
             )
