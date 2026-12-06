@@ -68,6 +68,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
     const userView = view === "users" || view === "failures" || view === "fallbacks";
     const failureView = view === "failures";
     const fallbackView = view === "fallbacks";
+    const rateView = failureView || fallbackView;
     const outcomeBuckets = useMemo(
         () =>
             failureView || fallbackView
@@ -170,7 +171,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
             series,
             view === "tps" || failureView ? null : 0,
         ),
-        outcomes: failureView || fallbackView ? outcomeBuckets[index] : undefined,
+        outcomes: rateView ? outcomeBuckets[index] : undefined,
         fallbacks: fallbackView ? fallbackBuckets[index] : undefined,
     }));
     return (
@@ -255,13 +256,13 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                                 return next;
                                             })
                                         }
-                                        className={`text-fog-300 focus-visible:outline-brand-400 inline-flex max-w-full items-center gap-2 rounded py-1 text-xs focus-visible:outline-2 ${isHidden ? "opacity-35" : ""}`}
+                                        className={`text-fog-300 focus-visible:outline-brand-400 inline-flex max-w-full items-center gap-2 rounded py-1 text-left text-xs focus-visible:outline-2 ${isHidden ? "opacity-35" : ""}`}
                                     >
                                         <span
                                             className="h-2 w-2 shrink-0 rounded-full"
                                             style={{ backgroundColor: s.color }}
                                         />
-                                        <span className="truncate font-mono" title={s.label}>
+                                        <span className="min-w-0 font-mono [overflow-wrap:anywhere] whitespace-normal">
                                             {userView
                                                 ? s.label
                                                 : s.label.replace(/^(gpt-|claude-)/, "")}
@@ -330,59 +331,65 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                             );
                                             if (!entries.length) return null;
                                             return (
-                                                <div className="border-ink-600 bg-ink-950 text-fog-200 max-w-[calc(100vw-5rem)] rounded-xl border p-3 text-xs shadow-xl sm:max-w-[270px]">
+                                                <div className="border-ink-600 bg-ink-950 text-fog-200 w-max max-w-[calc(100vw-5rem)] rounded-xl border p-3 text-xs shadow-xl sm:max-w-[22rem]">
                                                     <p className="text-fog-400 mb-2">
                                                         {String(row.label ?? "")}
                                                     </p>
-                                                    {entries.map((p) => {
-                                                        const counts = (
-                                                            row.outcomes as
-                                                                | Record<
-                                                                      string,
-                                                                      RequestOutcomeCounts
-                                                                  >
-                                                                | undefined
-                                                        )?.[p.id];
-                                                        const fallbackCount = (
-                                                            row.fallbacks as
-                                                                | Record<string, number>
-                                                                | undefined
-                                                        )?.[p.id];
-                                                        const ratioCounts = fallbackView
-                                                            ? {
-                                                                  failed: fallbackCount ?? 0,
-                                                                  total: counts?.total ?? 0,
-                                                              }
-                                                            : counts;
-                                                        return (
-                                                            <div
-                                                                key={p.key}
-                                                                className="flex justify-between gap-4 py-1"
-                                                            >
-                                                                <span
-                                                                    className="truncate"
-                                                                    style={{ color: p.color }}
+                                                    <ul className="divide-ink-800 divide-y">
+                                                        {entries.map((entry) => {
+                                                            const counts = (
+                                                                row.outcomes as
+                                                                    | Record<
+                                                                          string,
+                                                                          RequestOutcomeCounts
+                                                                      >
+                                                                    | undefined
+                                                            )?.[entry.id];
+                                                            const count = fallbackView
+                                                                ? ((
+                                                                      row.fallbacks as
+                                                                          | Record<string, number>
+                                                                          | undefined
+                                                                  )?.[entry.id] ?? 0)
+                                                                : counts?.failed;
+                                                            const value = rateView
+                                                                ? percent.format(entry.value)
+                                                                : view === "tps"
+                                                                  ? `${entry.value.toFixed(2)} t/s`
+                                                                  : `${entry.value.toLocaleString()} req`;
+                                                            return (
+                                                                <li
+                                                                    key={entry.key}
+                                                                    className={
+                                                                        rateView
+                                                                            ? "grid gap-y-1 py-1.5"
+                                                                            : "flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-1.5"
+                                                                    }
                                                                 >
-                                                                    {p.label}
-                                                                </span>
-                                                                <span className="shrink-0 font-mono tabular-nums">
-                                                                    {view === "tps"
-                                                                        ? `${Number(p.value).toFixed(2)} t/s`
-                                                                        : failureView
-                                                                          ? percent.format(p.value)
-                                                                          : `${p.value.toLocaleString()} req`}
-                                                                    {ratioCounts ? (
-                                                                        <span className="text-fog-400 ml-2">
-                                                                            {ratioCounts.failed.toLocaleString()}{" "}
-                                                                            of{" "}
-                                                                            {ratioCounts.total.toLocaleString()}{" "}
-                                                                            requests
-                                                                        </span>
-                                                                    ) : null}
-                                                                </span>
-                                                            </div>
-                                                        );
-                                                    })}
+                                                                    <span
+                                                                        className="min-w-0 [overflow-wrap:anywhere] whitespace-normal"
+                                                                        style={{
+                                                                            color: entry.color,
+                                                                        }}
+                                                                    >
+                                                                        {entry.label}
+                                                                    </span>
+                                                                    <span className="flex flex-wrap items-baseline gap-x-2 font-mono tabular-nums">
+                                                                        <span>{value}</span>
+                                                                        {counts &&
+                                                                        count !== undefined ? (
+                                                                            <span className="text-fog-400">
+                                                                                {count.toLocaleString()}{" "}
+                                                                                of{" "}
+                                                                                {counts.total.toLocaleString()}{" "}
+                                                                                requests
+                                                                            </span>
+                                                                        ) : null}
+                                                                    </span>
+                                                                </li>
+                                                            );
+                                                        })}
+                                                    </ul>
                                                 </div>
                                             );
                                         }}
