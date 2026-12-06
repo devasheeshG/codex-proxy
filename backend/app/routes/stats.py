@@ -125,7 +125,7 @@ def _request_outcome_rows(db: Session, rng: TimeRange, start: datetime, end: dat
         )
         .select_from(starts)
         .join(outcome, outcome.c.request_id == starts.c.request_id)
-        .outerjoin(UserDb, UserDb.id == starts.c.user_id)
+        .join(UserDb, UserDb.id == starts.c.user_id)
         .where(result.in_(("succeeded", "failed")))
         .group_by(bucket, starts.c.user_id, UserDb.name)
     ).all()
@@ -320,7 +320,12 @@ def activity(
         # An explicit end with no start is the dashboard's "All time" range. Anchor the
         # series at the first matching request instead of silently truncating it to 30 days.
         earliest = db.query(func.min(UsageRecordDb.created_at)).filter(*_scope_clauses(None, end, rng.user_id, rng.model)).scalar()
-        earliest_event = db.query(func.min(ProxyEventDb.created_at)).filter(*_request_start_scope(rng), ProxyEventDb.created_at < end).scalar()
+        earliest_event = (
+            db.query(func.min(ProxyEventDb.created_at))
+            .join(UserDb, UserDb.id == ProxyEventDb.user_id)
+            .filter(*_request_start_scope(rng), ProxyEventDb.created_at < end)
+            .scalar()
+        )
         first_seen = [value for value in (earliest, earliest_event) if value is not None]
         start = min(map(_utc, first_seen)) if first_seen else end - timedelta(days=1)
     else:
@@ -371,7 +376,7 @@ def activity(
     )
     user_rows = (
         db.query(bucket_col.label("bucket"), UsageRecordDb.user_id, UserDb.name, func.count(UsageRecordDb.id).label("requests"))
-        .outerjoin(UserDb, UsageRecordDb.user_id == UserDb.id)
+        .join(UserDb, UsageRecordDb.user_id == UserDb.id)
         .filter(*scope)
         .group_by(bucket_col, UsageRecordDb.user_id, UserDb.name)
         .all()
@@ -390,13 +395,13 @@ def activity(
     for row in user_rows:
         uid = str(row.user_id)
         user_counts.setdefault(key(row.bucket), {})[uid] = int(row.requests)
-        user_names[uid] = row.name or "Deleted user"
+        user_names[uid] = row.name
 
     request_outcomes = {}
     for row in _request_outcome_rows(db, rng, start, end, granularity):
         uid = str(row.user_id)
         request_outcomes.setdefault(key(row.bucket), {})[uid] = {"failed": row.failed, "total": row.total}
-        user_names.setdefault(uid, row.name or "Deleted user")
+        user_names.setdefault(uid, row.name)
 
     def distribution_values(row, side):
         if row is None or not row.samples:

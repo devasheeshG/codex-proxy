@@ -108,6 +108,7 @@ def test_failure_rate_counts_final_event_outcomes_once_and_scopes_to_request_sta
         for name in ("primary-user", "other-user", "failure-only-user")
     ]
     primary, other, failure_only = (uuid.UUID(user["id"]) for user in users)
+    deleted = uuid.uuid4()
     start = datetime(2026, 10, 1, tzinfo=timezone.utc)
 
     with SessionFactory.begin() as db:
@@ -147,6 +148,9 @@ def test_failure_rate_counts_final_event_outcomes_once_and_scopes_to_request_sta
         event("second-user", "response.returned", 23, user=other, status=200)
         event("only-fails", "request.received", 24, user=failure_only)
         event("only-fails", "request.exhausted", 25, user=failure_only, status=503)
+        # Deleted users can leave historical operational events behind.
+        event("deleted-user", "request.received", 26, user=deleted)
+        event("deleted-user", "response.failed", 27, user=deleted)
         event("unattributed", "request.received", 26, user=None)
         event("unattributed", "response.failed", 27, user=None)
         # A usage row on a failed request must not add a second request.
@@ -172,6 +176,7 @@ def test_failure_rate_counts_final_event_outcomes_once_and_scopes_to_request_sta
         str(failure_only): {"failed": 1, "total": 1},
     }
     assert activity["user_names"][str(failure_only)] == "failure-only-user"
+    assert str(deleted) not in activity["user_names"]
     assert activity["points"][1]["request_outcomes_by_user"] == {}
 
     filtered = client.get("/api/v1/stats/activity", headers=admin_headers, params={**params, "user_id": str(primary), "model": "model-a"}).json()

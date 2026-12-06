@@ -13,6 +13,7 @@ import {
 import { ActivityResponse, RequestOutcomeCounts } from "@/lib/types";
 import { formatCompactNumber } from "@/lib/format";
 import {
+    groupRequestOutcomes,
     groupRequestUsers,
     OTHERS_ID,
     REQUEST_CHART_X_KEY,
@@ -64,27 +65,36 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
     const hourly = activity.granularity === "hour";
     const userView = view === "users" || view === "failures";
     const failureView = view === "failures";
+    const outcomeBuckets = useMemo(
+        () =>
+            failureView
+                ? groupRequestOutcomes(
+                      activity.points.map((point) => point.request_outcomes_by_user ?? {}),
+                  )
+                : [],
+        [activity, failureView],
+    );
     const buckets = useMemo(() => {
         if (view === "users")
             return groupRequestUsers(activity.points.map((point) => point.requests_by_user ?? {}));
-        return activity.points.map((point) => {
-            if (view === "tps") return point.model_tps;
-            if (view === "models") return point.requests_by_model;
-            return Object.fromEntries(
-                Object.entries(point.request_outcomes_by_user ?? {})
-                    .filter(([, counts]) => counts.total > 0)
-                    .map(([key, counts]) => [key, counts.failed / counts.total]),
+        if (view === "failures")
+            return outcomeBuckets.map((bucket) =>
+                Object.fromEntries(
+                    Object.entries(bucket)
+                        .filter(([, counts]) => counts.total > 0)
+                        .map(([key, counts]) => [key, counts.failed / counts.total]),
+                ),
             );
-        });
-    }, [activity, view]);
+        return activity.points.map((point) =>
+            view === "tps" ? point.model_tps : point.requests_by_model,
+        );
+    }, [activity, outcomeBuckets, view]);
 
     const series = useMemo(() => {
         const totals = new Map<string, number>();
         for (const [index, bucket] of buckets.entries()) {
             for (const [key, value] of Object.entries(bucket ?? {})) {
-                const count = failureView
-                    ? (activity.points[index].request_outcomes_by_user?.[key].failed ?? 0)
-                    : value;
+                const count = failureView ? (outcomeBuckets[index]?.[key]?.failed ?? 0) : value;
                 totals.set(key, (totals.get(key) ?? 0) + count);
             }
         }
@@ -111,12 +121,12 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                     key === OTHERS_ID
                         ? "Others"
                         : userView
-                          ? (activity.user_names?.[key] ?? "Deleted user")
+                          ? (activity.user_names?.[key] ?? key)
                           : key,
                 color:
                     key === OTHERS_ID ? "var(--color-fog-400)" : colorFor(colorKeys.indexOf(key)),
             }));
-    }, [activity, buckets, failureView, userView, view]);
+    }, [activity, buckets, failureView, outcomeBuckets, userView, view]);
     const visible = series.filter((s) => !hidden.has(`${view}:${s.id}`));
     const effectiveHidden = visible.length ? hidden : new Set<string>();
     const data = activity.points.map((point, index) => ({
@@ -127,7 +137,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
             series,
             view === "tps" || failureView ? null : 0,
         ),
-        outcomes: failureView ? point.request_outcomes_by_user : undefined,
+        outcomes: outcomeBuckets[index],
     }));
     return (
         <section

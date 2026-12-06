@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+    groupRequestOutcomes,
     groupRequestUsers,
     OTHERS_ID,
     REQUEST_CHART_X_KEY,
@@ -36,6 +37,36 @@ test("handles empty histories and all-small cohorts", () => {
     assert.deepEqual(groupRequestUsers([{}, {}]), [{}, {}]);
     const many = Object.fromEntries(Array.from({ length: 25 }, (_, i) => ["u" + i, 1]));
     assert.deepEqual(groupRequestUsers([many]), [{ [OTHERS_ID]: 25 }]);
+});
+
+test("failure grouping uses finalized request volume and combines counts before computing rates", () => {
+    const grouped = groupRequestOutcomes([
+        {
+            major: { failed: 1, total: 93 },
+            smallA: { failed: 1, total: 1 },
+            boundary: { failed: 0, total: 5 },
+        },
+        {
+            major: { failed: 0, total: 92 },
+            smallA: { failed: 1, total: 1 },
+            smallB: { failed: 0, total: 3 },
+            boundary: { failed: 0, total: 5 },
+        },
+        {},
+    ]);
+    assert.deepEqual(grouped, [
+        {
+            major: { failed: 1, total: 93 },
+            boundary: { failed: 0, total: 5 },
+            [OTHERS_ID]: { failed: 1, total: 1 },
+        },
+        {
+            major: { failed: 0, total: 92 },
+            boundary: { failed: 0, total: 5 },
+            [OTHERS_ID]: { failed: 1, total: 4 },
+        },
+        {},
+    ]);
 });
 
 const definitions = (ids, view = "users") =>

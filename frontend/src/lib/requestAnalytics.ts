@@ -1,27 +1,55 @@
+import type { RequestOutcomeCounts } from "./types";
+
 export const OTHERS_ID = "__others__";
 
-/** Group users by their share over the complete selected range, not per bucket. */
-export function groupRequestUsers(
-    buckets: Record<string, number>[],
-    cutoff = 0.05,
-): Record<string, number>[] {
+/** Group by request volume over the full selected range, before bucketing. */
+function groupUserBuckets<T>(
+    buckets: Record<string, T>[],
+    volume: (value: T) => number,
+    combine: (current: T | undefined, value: T) => T,
+    cutoff: number,
+): Record<string, T>[] {
     const totals = new Map<string, number>();
     for (const bucket of buckets) {
-        for (const [id, count] of Object.entries(bucket))
-            totals.set(id, (totals.get(id) ?? 0) + count);
+        for (const [id, value] of Object.entries(bucket))
+            totals.set(id, (totals.get(id) ?? 0) + volume(value));
     }
     const total = [...totals.values()].reduce((sum, count) => sum + count, 0);
     const smaller = new Set(
         [...totals].filter(([, count]) => total > 0 && count / total < cutoff).map(([id]) => id),
     );
     return buckets.map((bucket) => {
-        const result: Record<string, number> = {};
-        for (const [id, count] of Object.entries(bucket)) {
+        const result: Record<string, T> = {};
+        for (const [id, value] of Object.entries(bucket)) {
             const key = smaller.has(id) ? OTHERS_ID : id;
-            result[key] = (result[key] ?? 0) + count;
+            result[key] = combine(result[key], value);
         }
         return result;
     });
+}
+
+export function groupRequestUsers(buckets: Record<string, number>[], cutoff = 0.05) {
+    return groupUserBuckets(
+        buckets,
+        (count) => count,
+        (current, count) => (current ?? 0) + count,
+        cutoff,
+    );
+}
+
+export function groupRequestOutcomes(
+    buckets: Record<string, RequestOutcomeCounts>[],
+    cutoff = 0.05,
+) {
+    return groupUserBuckets(
+        buckets,
+        (counts) => counts.total,
+        (current, counts) => ({
+            failed: (current?.failed ?? 0) + counts.failed,
+            total: (current?.total ?? 0) + counts.total,
+        }),
+        cutoff,
+    );
 }
 
 export const REQUEST_CHART_X_KEY = "timestamp";
