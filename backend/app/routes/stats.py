@@ -13,7 +13,6 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import JSON, and_, cast, func, select
 from sqlalchemy.orm import Session
 
-from app import pricing
 from app.logger import get_logger
 from app.utils import security, usage
 from app.utils.models.api import (
@@ -124,41 +123,18 @@ def overview(
     requests = db.query(UsageRecordDb).filter(*clauses).count()
     average_tps_value = db.query(func.avg(UsageRecordDb.tokens_per_second)).filter(*clauses).scalar()
 
-    # Per-model token sums over the range, including cache-read/write subsets.
-    rows = (
+    in_tok, out_tok, cached_in_tok, cost = (
         db.query(
-            UsageRecordDb.model,
-            func.coalesce(func.sum(UsageRecordDb.input_tokens), 0),
-            func.coalesce(func.sum(UsageRecordDb.output_tokens), 0),
+            usage.input_tokens_sum_expr(),
+            usage.output_tokens_sum_expr(),
             func.coalesce(func.sum(UsageRecordDb.cached_input_tokens), 0),
-            func.coalesce(func.sum(UsageRecordDb.cache_write_tokens), 0),
-            func.count(UsageRecordDb.id),
-            func.count(UsageRecordDb.billed_cost_usd),
-            func.coalesce(func.sum(UsageRecordDb.billed_cost_usd), 0.0),
+            func.coalesce(func.sum(usage.record_cost_expr()), 0.0),
         )
         .filter(*clauses)
-        .group_by(UsageRecordDb.model)
-        .all()
+        .one()
     )
-
-    in_tok = out_tok = cached_in_tok = 0
-    cost = 0.0
-    for model, mi, mo, cached, cache_write, row_count, frozen_count, frozen_cost in rows:
-        mi, mo, cached, cache_write = int(mi), int(mo), int(cached), int(cache_write)
-        in_tok += mi
-        out_tok += mo
-        cached_in_tok += max(0, cached)
-        cost += (
-            float(frozen_cost)
-            if frozen_count == row_count
-            else pricing.cost_usd(
-                model=model,
-                input_tokens=mi,
-                output_tokens=mo,
-                cached_input_tokens=cached,
-                cache_write_tokens=cache_write,
-            )
-        )
+    in_tok, out_tok, cached_in_tok = int(in_tok or 0), int(out_tok or 0), int(cached_in_tok or 0)
+    cost = float(cost or 0.0)
 
     accounts = db.query(AccountDb).all()
     quota = pool_quota_metrics(accounts, now)

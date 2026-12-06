@@ -51,7 +51,7 @@ def endpoint(provider: OpenAIFallbackDb, path: str) -> str:
 
 def monthly_spend(db: Session, provider_id: uuid.UUID) -> float:
     value = (
-        db.query(func.coalesce(func.sum(UsageRecordDb.billed_cost_usd), 0.0))
+        db.query(func.coalesce(func.sum(usage.record_cost_expr()), 0.0))
         .filter(
             UsageRecordDb.fallback_provider_id == provider_id,
             UsageRecordDb.created_at >= usage.month_start(),

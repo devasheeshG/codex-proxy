@@ -38,4 +38,4 @@ Sources: [OpenAI model selection](https://developers.openai.com/api/docs/guides/
 
 The official OpenAI flagship catalog was rechecked. Codex Proxy already contains the current GPT family IDs `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-luna`, `gpt-6-astra`, and `gpt-6-sol`, with pricing and catalog propagation coverage.
 
-GPT-6.2 and related models now apply OpenAI's long-context rate when a request exceeds 272,000 input tokens. The rate applies to the full request, including cached input and output tokens. Frozen historical ledger values are re-priced during the billing migration.
+GPT-6.2 and related models now apply OpenAI's long-context rate when a request exceeds 272,000 input tokens. The rate applies to the full request, including cached input and output tokens. After rollout, run `python -m app.scripts.reprice_fallback_usage` to preview a correction of fallback records still carrying the old estimate. Pass `--apply` to update those values. This updates proxy estimates and budget checks.

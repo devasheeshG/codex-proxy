@@ -392,6 +392,38 @@ def spend_usage(
     )
 
 
+def estimated_cost_expr(*, long_context: bool = True):
+    """Price one ledger row using the same token buckets as pricing.cost_usd."""
+    from app import pricing
+
+    record = UsageRecordDb
+    total = func.greatest(record.input_tokens, 0)
+    cached = func.least(func.greatest(record.cached_input_tokens, 0), total)
+    written = func.least(func.greatest(record.cache_write_tokens, 0), total - cached)
+    output = func.greatest(record.output_tokens, 0)
+
+    def at_rates(rates):
+        return (
+            (total - cached - written) * rates["input"] + cached * rates["cached_input"] + written * rates["cache_write"] + output * rates["output"]
+        ) / 1_000_000.0
+
+    rows = []
+    for model, rates in sorted(pricing.PRICING.items(), key=lambda item: len(item[0]), reverse=True):
+        price = at_rates(rates)
+        if long_context and model in pricing.LONG_CONTEXT_PRICING:
+            price = case(
+                (total > pricing.LONG_CONTEXT_INPUT_TOKEN_THRESHOLD, at_rates(pricing.LONG_CONTEXT_PRICING[model])),
+                else_=price,
+            )
+        rows.append((record.model.startswith(model), price))
+    return case(*rows, else_=0.0)
+
+
+def record_cost_expr():
+    """Use the frozen estimate, or price older records missing that estimate."""
+    return func.coalesce(UsageRecordDb.billed_cost_usd, estimated_cost_expr())
+
+
 def spend_usage_rollups(db: Session, group_column, group_ids) -> dict[uuid.UUID, tuple[float, float]]:
     """Return total/month-to-date spend for many owners in two bounded queries.
 
@@ -400,31 +432,12 @@ def spend_usage_rollups(db: Session, group_column, group_ids) -> dict[uuid.UUID,
     Python. This avoids rescanning the complete usage ledger twice for every
     user or account card.
     """
-    from app import pricing
 
     ids = list(dict.fromkeys(group_ids))
     if not ids:
         return {}
     start = month_start()
-    # Price legacy rows in SQL as well as frozen rows. This keeps list latency
-    # constant even while old request history is still being backfilled.
-    sql_cost = case(
-        *[
-            (
-                UsageRecordDb.model.startswith(model),
-                (
-                    (UsageRecordDb.input_tokens - UsageRecordDb.cached_input_tokens - UsageRecordDb.cache_write_tokens) * rates["input"]
-                    + UsageRecordDb.cached_input_tokens * rates["cached_input"]
-                    + UsageRecordDb.cache_write_tokens * rates["cache_write"]
-                    + UsageRecordDb.output_tokens * rates["output"]
-                )
-                / 1_000_000.0,
-            )
-            for model, rates in sorted(pricing.PRICING.items(), key=lambda item: len(item[0]), reverse=True)
-        ],
-        else_=0.0,
-    )
-    effective_cost = func.coalesce(UsageRecordDb.billed_cost_usd, sql_cost)
+    effective_cost = record_cost_expr()
     rows = (
         db.query(
             group_column,

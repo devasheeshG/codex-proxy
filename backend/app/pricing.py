@@ -25,7 +25,7 @@ PRICING: Dict[str, Dict[str, float]] = {
     "gpt-5.4": {"input": 2.5, "cached_input": 0.25, "cache_write": 2.5, "output": 15.0},
 }
 
-# OpenAI applies these Standard short-context rates when a request exceeds the
+# OpenAI applies these Standard long-context rates when a request exceeds the
 # 272K input-token threshold. The multiplier applies to the full request.
 LONG_CONTEXT_INPUT_TOKEN_THRESHOLD = 272_000
 LONG_CONTEXT_PRICING: Dict[str, Dict[str, float]] = {
@@ -36,9 +36,6 @@ LONG_CONTEXT_PRICING: Dict[str, Dict[str, float]] = {
     "gpt-6.1-terra": {"input": 2.0, "cached_input": 0.1, "cache_write": 2.5, "output": 7.5},
     "gpt-6-luna": {"input": 0.2, "cached_input": 0.02, "cache_write": 0.25, "output": 0.75},
     "gpt-6-sol": {"input": 4.0, "cached_input": 0.4, "cache_write": 5.0, "output": 15.0},
-    "gpt-5.6-sol": {"input": 8.0, "cached_input": 0.8, "cache_write": 10.0, "output": 30.0},
-    "gpt-5.6-terra": {"input": 4.0, "cached_input": 0.4, "cache_write": 5.0, "output": 18.0},
-    "gpt-5.6-luna": {"input": 0.4, "cached_input": 0.04, "cache_write": 0.5, "output": 1.8},
 }
 
 _PER_TOKEN = 1_000_000.0
@@ -48,12 +45,13 @@ def rates_for(model: Optional[str], *, input_tokens: int = 0) -> Optional[Dict[s
     """Return the applicable longest-prefix rate row for one request."""
     if not model:
         return None
-    if input_tokens > LONG_CONTEXT_INPUT_TOKEN_THRESHOLD:
-        matches = [key for key in LONG_CONTEXT_PRICING if model.startswith(key)]
-        if matches:
-            return LONG_CONTEXT_PRICING[max(matches, key=len)]
     matches = [key for key in PRICING if model.startswith(key)]
-    return PRICING[max(matches, key=len)] if matches else None
+    if not matches:
+        return None
+    key = max(matches, key=len)
+    if input_tokens > LONG_CONTEXT_INPUT_TOKEN_THRESHOLD and key in LONG_CONTEXT_PRICING:
+        return LONG_CONTEXT_PRICING[key]
+    return PRICING[key]
 
 
 def cost_usd(

@@ -218,3 +218,38 @@ def test_fallback_health_check_refreshes_models_without_exposing_key(client, adm
     assert result["model_count"] == 1
     assert "sk-test-secret-value" not in response.text
     assert route.calls[0].request.headers["authorization"] == "Bearer sk-test-secret-value"
+
+
+@respx.mock
+def test_long_context_fallback_pricing_reconciles_old_cost_and_enforces_cap(client, admin_headers, make_user):
+    from app.scripts.reprice_fallback_usage import reprice
+
+    fallback = _create(client, admin_headers, monthly_spend_limit_usd=1.0)
+    route = respx.post("https://fallback.example/v1/responses").mock(
+        return_value=httpx.Response(
+            200,
+            content=_completed_sse(model="gpt-6.2-sol", input_tokens=300_000, output_tokens=1_000),
+            headers={"content-type": "text/event-stream"},
+        )
+    )
+    headers = {"Authorization": f"Bearer {make_user('long-context', fallback_enabled=True)}"}
+    payload = {"model": "gpt-6.2-sol", "input": "OK"}
+    assert client.post("/api/v1/responses", headers=headers, json=payload).status_code == 200
+
+    with SessionFactory.begin() as db:
+        record = db.query(UsageRecordDb).one()
+        assert record.billed_cost_usd == 1.215
+        record.billed_cost_usd = 0.61
+
+    with SessionFactory.begin() as db:
+        assert reprice(db) == (1, 0.61, 1.215)
+        assert db.query(UsageRecordDb).one().billed_cost_usd == 0.61
+        assert reprice(db, apply=True) == (1, 0.61, 1.215)
+        assert reprice(db, apply=True)[0] == 0
+
+    overview = client.get("/api/v1/stats/overview", headers=admin_headers).json()
+    assert overview["api_equivalent_cost_usd"] == round(1.215, 2)
+    providers = client.get("/api/v1/fallbacks", headers=admin_headers).json()["fallbacks"]
+    assert next(item for item in providers if item["id"] == fallback["id"])["monthly_spend_usd"] == 1.215
+    assert client.post("/api/v1/responses", headers=headers, json=payload).status_code == 503
+    assert route.call_count == 1
