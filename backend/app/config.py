@@ -106,7 +106,7 @@ class Settings(BaseSettings):
     # Admin fallback health checks perform a one-token generation canary after
     # the catalog request, proving the credential can actually infer.
     FALLBACK_GENERATION_CANARY_ENABLED: bool = True
-    FALLBACK_CANARY_MAX_OUTPUT_TOKENS: int = 1
+    FALLBACK_CANARY_MAX_OUTPUT_TOKENS: int = 16
     CODEX_CLIENT_VERSION: str = DEFAULT_CODEX_CLIENT_VERSION
     # JSON array of approved outbound paths. An empty value preserves the
     # historical direct server route. See README for proxy/local target shapes.

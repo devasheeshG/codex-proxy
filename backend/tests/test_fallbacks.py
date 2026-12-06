@@ -221,6 +221,30 @@ def test_fallback_health_check_refreshes_models_without_exposing_key(client, adm
 
 
 @respx.mock
+def test_fallback_canary_uses_preferred_model_and_valid_minimum(client, admin_headers, monkeypatch):
+    from app.routes import fallbacks
+
+    monkeypatch.setattr(fallbacks.settings, "FALLBACK_GENERATION_CANARY_ENABLED", True)
+    monkeypatch.setattr(fallbacks.settings, "FALLBACK_CANARY_MAX_OUTPUT_TOKENS", 1)
+    fallback = _create(client, admin_headers)
+    respx.get("https://fallback.example/v1/models").mock(
+        return_value=httpx.Response(
+            200,
+            json={"object": "list", "data": [{"id": "gpt-5-nano"}, {"id": "gpt-6.2-sol"}]},
+        )
+    )
+    canary = respx.post("https://fallback.example/v1/responses").mock(return_value=httpx.Response(200, json={"model": "gpt-6.2-sol", "usage": {}}))
+
+    response = client.post(f"/api/v1/fallbacks/{fallback['id']}/test", headers=admin_headers)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["fallback"]["provider_health"] == "HEALTHY"
+    body = json.loads(canary.calls[0].request.content)
+    assert body["model"] == "gpt-6.2-sol"
+    assert body["max_output_tokens"] == 16
+
+
+@respx.mock
 def test_long_context_fallback_pricing_reconciles_old_cost_and_enforces_cap(client, admin_headers, make_user):
     from app.scripts.reprice_fallback_usage import reprice
 
