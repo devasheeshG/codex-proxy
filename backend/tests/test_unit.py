@@ -440,3 +440,27 @@ def test_pricing_supports_gpt_6_standard_short_context_rates(model, rates):
     input_rate, cached_rate, cache_write_rate, output_rate = rates
     expected = (50 * input_rate + 20 * cached_rate + 30 * cache_write_rate + 10 * output_rate) / 1_000_000
     assert value == pytest.approx(expected)
+
+
+def test_gpt_6_2_sol_uses_long_context_rates_for_the_full_request():
+    value = pricing.cost_usd(
+        "gpt-6.2-sol",
+        input_tokens=300_000,
+        output_tokens=10_000,
+        cached_input_tokens=200_000,
+        cache_write_tokens=50_000,
+    )
+    expected = (50_000 * 4.0 + 200_000 * 0.2 + 50_000 * 5.0 + 10_000 * 15.0) / 1_000_000
+    assert value == pytest.approx(expected)
+
+
+def test_gpt_6_2_sol_keeps_short_context_rates_at_threshold():
+    value = pricing.cost_usd(
+        "gpt-6.2-sol",
+        input_tokens=272_000,
+        output_tokens=10_000,
+        cached_input_tokens=200_000,
+        cache_write_tokens=50_000,
+    )
+    expected = (22_000 * 2.0 + 200_000 * 0.1 + 50_000 * 2.5 + 10_000 * 10.0) / 1_000_000
+    assert value == pytest.approx(expected)

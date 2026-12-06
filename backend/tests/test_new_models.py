@@ -65,7 +65,7 @@ def test_new_model_rejection_fails_over_without_remapping(client, seed_account, 
     assert all(json.loads(call.request.content)["model"] == model for call in route.calls)
 
 
-@pytest.mark.parametrize(("model", "expected"), [("gpt-6.2-astra", 58.8), ("gpt-6.2-sol", 14.7), ("gpt-6.1-terra", 7.35)])
+@pytest.mark.parametrize(("model", "expected"), [("gpt-6.2-astra", 97.6), ("gpt-6.2-sol", 24.4), ("gpt-6.1-terra", 12.2)])
 def test_new_model_usage_prices_include_cache(model, expected):
     assert model in DEFAULT_MODEL_IDS
     assert pricing.cost_usd(

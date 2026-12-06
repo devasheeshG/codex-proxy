@@ -132,6 +132,9 @@ def overview(
             func.coalesce(func.sum(UsageRecordDb.output_tokens), 0),
             func.coalesce(func.sum(UsageRecordDb.cached_input_tokens), 0),
             func.coalesce(func.sum(UsageRecordDb.cache_write_tokens), 0),
+            func.count(UsageRecordDb.id),
+            func.count(UsageRecordDb.billed_cost_usd),
+            func.coalesce(func.sum(UsageRecordDb.billed_cost_usd), 0.0),
         )
         .filter(*clauses)
         .group_by(UsageRecordDb.model)
@@ -140,17 +143,21 @@ def overview(
 
     in_tok = out_tok = cached_in_tok = 0
     cost = 0.0
-    for model, mi, mo, cached, cache_write in rows:
+    for model, mi, mo, cached, cache_write, row_count, frozen_count, frozen_cost in rows:
         mi, mo, cached, cache_write = int(mi), int(mo), int(cached), int(cache_write)
         in_tok += mi
         out_tok += mo
         cached_in_tok += max(0, cached)
-        cost += pricing.cost_usd(
-            model=model,
-            input_tokens=mi,
-            output_tokens=mo,
-            cached_input_tokens=cached,
-            cache_write_tokens=cache_write,
+        cost += (
+            float(frozen_cost)
+            if frozen_count == row_count
+            else pricing.cost_usd(
+                model=model,
+                input_tokens=mi,
+                output_tokens=mo,
+                cached_input_tokens=cached,
+                cache_write_tokens=cache_write,
+            )
         )
 
     accounts = db.query(AccountDb).all()
