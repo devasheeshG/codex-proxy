@@ -13,6 +13,7 @@ import {
 import { ActivityResponse, RequestOutcomeCounts } from "@/lib/types";
 import { formatCompactNumber } from "@/lib/format";
 import {
+    groupRequestCountsByTotals,
     groupRequestOutcomes,
     groupRequestUsers,
     OTHERS_ID,
@@ -69,12 +70,20 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
     const fallbackView = view === "fallbacks";
     const outcomeBuckets = useMemo(
         () =>
-            failureView
+            failureView || fallbackView
                 ? groupRequestOutcomes(
                       activity.points.map((point) => point.request_outcomes_by_user ?? {}),
                   )
                 : [],
-        [activity, failureView],
+        [activity, failureView, fallbackView],
+    );
+    const fallbackBuckets = useMemo(
+        () =>
+            groupRequestCountsByTotals(
+                activity.points.map((point) => point.fallback_requests_by_user ?? {}),
+                activity.points.map((point) => point.request_outcomes_by_user ?? {}),
+            ),
+        [activity],
     );
     const buckets = useMemo(() => {
         if (view === "users")
@@ -88,15 +97,28 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                 ),
             );
         if (view === "fallbacks")
-            return activity.points.map((point) => point.fallback_requests_by_user ?? {});
-        return activity.points.map((point) => view === "tps" ? point.model_tps : point.requests_by_model);
-    }, [activity, outcomeBuckets, view]);
+            return fallbackBuckets.map((bucket, index) =>
+                Object.fromEntries(
+                    Object.entries(bucket).map(([key, count]) => [
+                        key,
+                        count / Math.max(1, outcomeBuckets[index]?.[key]?.total ?? 0),
+                    ]),
+                ),
+            );
+        return activity.points.map((point) =>
+            view === "tps" ? point.model_tps : point.requests_by_model,
+        );
+    }, [activity, fallbackBuckets, outcomeBuckets, view]);
 
     const series = useMemo(() => {
         const totals = new Map<string, number>();
         for (const [index, bucket] of buckets.entries()) {
             for (const [key, value] of Object.entries(bucket ?? {})) {
-                const count = failureView ? (outcomeBuckets[index]?.[key]?.failed ?? 0) : value;
+                const count = failureView
+                    ? (outcomeBuckets[index]?.[key]?.failed ?? 0)
+                    : fallbackView
+                      ? (fallbackBuckets[index]?.[key] ?? 0)
+                      : value;
                 totals.set(key, (totals.get(key) ?? 0) + count);
             }
         }
@@ -128,7 +150,16 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                 color:
                     key === OTHERS_ID ? "var(--color-fog-400)" : colorFor(colorKeys.indexOf(key)),
             }));
-    }, [activity, buckets, failureView, outcomeBuckets, userView, view]);
+    }, [
+        activity,
+        buckets,
+        failureView,
+        fallbackBuckets,
+        fallbackView,
+        outcomeBuckets,
+        userView,
+        view,
+    ]);
     const visible = series.filter((s) => !hidden.has(`${view}:${s.id}`));
     const effectiveHidden = visible.length ? hidden : new Set<string>();
     const data = activity.points.map((point, index) => ({
@@ -139,7 +170,8 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
             series,
             view === "tps" || failureView ? null : 0,
         ),
-        outcomes: failureView ? outcomeBuckets[index] : undefined,
+        outcomes: failureView || fallbackView ? outcomeBuckets[index] : undefined,
+        fallbacks: fallbackView ? fallbackBuckets[index] : undefined,
     }));
     return (
         <section
@@ -268,7 +300,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                         width={44}
                                         tick={{ fontSize: 11 }}
                                         domain={
-                                            failureView
+                                            failureView || fallbackView
                                                 ? [
                                                       0,
                                                       (max: number) =>
@@ -276,9 +308,11 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                                   ]
                                                 : [0, "auto"]
                                         }
-                                        allowDecimals={view === "tps" || failureView}
+                                        allowDecimals={
+                                            view === "tps" || failureView || fallbackView
+                                        }
                                         tickFormatter={(value: number) =>
-                                            failureView
+                                            failureView || fallbackView
                                                 ? percent.format(value)
                                                 : String(formatCompactNumber(value))
                                         }
@@ -309,6 +343,17 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                                                   >
                                                                 | undefined
                                                         )?.[p.id];
+                                                        const fallbackCount = (
+                                                            row.fallbacks as
+                                                                | Record<string, number>
+                                                                | undefined
+                                                        )?.[p.id];
+                                                        const ratioCounts = fallbackView
+                                                            ? {
+                                                                  failed: fallbackCount ?? 0,
+                                                                  total: counts?.total ?? 0,
+                                                              }
+                                                            : counts;
                                                         return (
                                                             <div
                                                                 key={p.key}
@@ -326,12 +371,12 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                                                         : failureView
                                                                           ? percent.format(p.value)
                                                                           : `${p.value.toLocaleString()} req`}
-                                                                    {counts ? (
+                                                                    {ratioCounts ? (
                                                                         <span className="text-fog-400 ml-2">
-                                                                            {counts.failed.toLocaleString()}
-                                                                            /
-                                                                            {counts.total.toLocaleString()}{" "}
-                                                                            failed
+                                                                            {ratioCounts.failed.toLocaleString()}{" "}
+                                                                            of{" "}
+                                                                            {ratioCounts.total.toLocaleString()}{" "}
+                                                                            requests
                                                                         </span>
                                                                     ) : null}
                                                                 </span>

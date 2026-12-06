@@ -52,6 +52,29 @@ export function groupRequestOutcomes(
     );
 }
 
+export function groupRequestCountsByTotals(
+    buckets: Record<string, number>[],
+    totalBuckets: Record<string, RequestOutcomeCounts>[],
+    cutoff = 0.05,
+) {
+    const totals = new Map<string, number>();
+    for (const bucket of totalBuckets)
+        for (const [id, counts] of Object.entries(bucket))
+            totals.set(id, (totals.get(id) ?? 0) + counts.total);
+    const total = [...totals.values()].reduce((sum, count) => sum + count, 0);
+    const smaller = new Set(
+        [...totals].filter(([, count]) => total > 0 && count / total < cutoff).map(([id]) => id),
+    );
+    return buckets.map((bucket) => {
+        const result: Record<string, number> = {};
+        for (const [id, count] of Object.entries(bucket)) {
+            const key = smaller.has(id) ? OTHERS_ID : id;
+            result[key] = (result[key] ?? 0) + count;
+        }
+        return result;
+    });
+}
+
 export const REQUEST_CHART_X_KEY = "timestamp";
 
 /** Recharts interprets dots/brackets as object paths. Encode the identity,

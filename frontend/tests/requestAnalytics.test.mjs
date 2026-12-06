@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+    groupRequestCountsByTotals,
     groupRequestOutcomes,
     groupRequestUsers,
     OTHERS_ID,
@@ -67,6 +68,25 @@ test("failure grouping uses finalized request volume and combines counts before 
         },
         {},
     ]);
+});
+
+test("fallback grouping uses the same finalized request volume as failures", () => {
+    assert.deepEqual(
+        groupRequestCountsByTotals(
+            [
+                { major: 5, small: 1 },
+                { major: 2, small: 1 },
+            ],
+            [
+                { major: { failed: 0, total: 90 }, small: { failed: 1, total: 1 } },
+                { major: { failed: 0, total: 90 }, small: { failed: 0, total: 1 } },
+            ],
+        ),
+        [
+            { major: 5, [OTHERS_ID]: 1 },
+            { major: 2, [OTHERS_ID]: 1 },
+        ],
+    );
 });
 
 const definitions = (ids, view = "users") =>
