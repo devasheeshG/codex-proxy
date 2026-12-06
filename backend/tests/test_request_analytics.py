@@ -100,3 +100,83 @@ def test_event_group_count_and_page_boundaries(client, admin_headers, mode, fiel
     beyond = client.get("/api/v1/events", headers=admin_headers, params={"group_by": mode, "limit": 1, "offset": 99})
     assert beyond.status_code == 200, beyond.text
     assert beyond.json()["events"] == [] and beyond.json()["total"] == first.json()["total"]
+
+
+def test_failure_rate_counts_final_event_outcomes_once_and_scopes_to_request_start(client, admin_headers):
+    users = [
+        client.post("/api/v1/users", headers=admin_headers, json={"name": name}).json()["user"]
+        for name in ("primary-user", "other-user", "failure-only-user")
+    ]
+    primary, other, failure_only = (uuid.UUID(user["id"]) for user in users)
+    start = datetime(2026, 10, 1, tzinfo=timezone.utc)
+
+    with SessionFactory.begin() as db:
+
+        def event(rid, kind, minute, *, user=primary, model="model-a", status=None, outcome=None):
+            db.add(
+                ProxyEventDb(
+                    id=uuid.uuid4(),
+                    request_id=rid,
+                    user_id=user,
+                    event_type=kind,
+                    created_at=start + timedelta(minutes=minute),
+                    status_code=status,
+                    metadata_json=json.dumps({"model": model, "request_outcome": outcome}),
+                )
+            )
+
+        event("recovered", "request.received", 5)
+        event("recovered", "account.transient_error", 6)
+        event("recovered", "response.completed", 7)
+        event("exhausted", "request.received", 8)
+        event("exhausted", "request.exhausted", 9, status=503)
+        event("exhausted", "request.exhausted", 10, status=503)
+        event("failed-stream", "request.received", 59)
+        event("failed-stream", "response.returned", 60, status=200, outcome="pending")
+        event("failed-stream", "response.failed", 122, status=200)
+        event("http-error", "request.received", 14)
+        event("http-error", "response.returned", 15, status=400)
+        event("pending", "request.received", 16)
+        event("pending", "response.returned", 17, status=200, outcome="pending")
+        event("no-outcome", "request.received", 18)
+        event("outside-window", "request.received", -2)
+        event("outside-window", "response.failed", 1)
+        event("other-model", "request.received", 20, model="model-b")
+        event("other-model", "response.interrupted", 21, model="model-b", status=200)
+        event("second-user", "request.received", 22, user=other)
+        event("second-user", "response.returned", 23, user=other, status=200)
+        event("only-fails", "request.received", 24, user=failure_only)
+        event("only-fails", "request.exhausted", 25, user=failure_only, status=503)
+        event("unattributed", "request.received", 26, user=None)
+        event("unattributed", "response.failed", 27, user=None)
+        # A usage row on a failed request must not add a second request.
+        db.add(
+            UsageRecordDb(
+                id=uuid.uuid4(),
+                user_id=primary,
+                request_id="failed-stream",
+                model="model-a",
+                input_tokens=0,
+                output_tokens=0,
+                created_at=start + timedelta(minutes=122),
+            )
+        )
+
+    params = {"start": start.isoformat(), "end": (start + timedelta(hours=2)).isoformat()}
+    response = client.get("/api/v1/stats/dashboard", headers=admin_headers, params=params)
+    assert response.status_code == 200, response.text
+    activity = response.json()["activity"]
+    assert activity["points"][0]["request_outcomes_by_user"] == {
+        str(primary): {"failed": 4, "total": 5},
+        str(other): {"failed": 0, "total": 1},
+        str(failure_only): {"failed": 1, "total": 1},
+    }
+    assert activity["user_names"][str(failure_only)] == "failure-only-user"
+    assert activity["points"][1]["request_outcomes_by_user"] == {}
+
+    filtered = client.get("/api/v1/stats/activity", headers=admin_headers, params={**params, "user_id": str(primary), "model": "model-a"}).json()
+    assert filtered["points"][0]["request_outcomes_by_user"] == {str(primary): {"failed": 3, "total": 4}}
+
+    all_time = client.get("/api/v1/stats/activity", headers=admin_headers, params={"end": params["end"], "user_id": str(failure_only)}).json()
+    assert all_time["points"][0]["ts"] == start.isoformat()
+    assert all_time["points"][0]["request_outcomes_by_user"] == {str(failure_only): {"failed": 1, "total": 1}}

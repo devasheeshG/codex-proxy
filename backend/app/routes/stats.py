@@ -10,11 +10,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import JSON, and_, cast, func, select
+from sqlalchemy import JSON, and_, case, cast, func, select
 from sqlalchemy.orm import Session
 
 from app.logger import get_logger
 from app.utils import security, usage
+from app.utils.events import FAILED_REQUEST_EVENTS, REQUEST_OUTCOME_EVENTS
 from app.utils.models.api import (
     ActivityPoint,
     ActivityResponse,
@@ -73,6 +74,61 @@ def _routed_model_expr():
         .scalar_subquery()
     )
     return func.coalesce(event_model, UsageRecordDb.model)
+
+
+def _request_start_scope(rng: TimeRange) -> list:
+    event = ProxyEventDb
+    scope = [event.event_type == "request.received", event.user_id.is_not(None)]
+    if rng.user_id is not None:
+        scope.append(event.user_id == rng.user_id)
+    if rng.model:
+        scope.append(func.json_extract_path_text(cast(event.metadata_json, JSON), "model") == rng.model.strip())
+    return scope
+
+
+def _request_outcome_rows(db: Session, rng: TimeRange, start: datetime, end: datetime, granularity: str):
+    """Bucket each finalized request at the time it arrived, independent of usage recording."""
+    event = ProxyEventDb
+    starts = (
+        select(event.request_id, event.user_id, event.created_at)
+        .where(*_request_start_scope(rng), event.created_at >= start, event.created_at < end)
+        .distinct(event.request_id)
+        .order_by(event.request_id, event.created_at, event.id)
+        .cte("request_starts")
+    )
+    # Use the same latest-outcome ordering as Events. A later success
+    # supersedes an earlier failure. An initial streaming 200 can be pending.
+    outcome = (
+        select(event.request_id, event.event_type, event.status_code, event.metadata_json)
+        .join(starts, starts.c.request_id == event.request_id)
+        .where(event.created_at >= start, event.event_type.in_(REQUEST_OUTCOME_EVENTS))
+        .distinct(event.request_id)
+        .order_by(event.request_id, event.created_at.desc(), event.id.desc())
+        .subquery()
+    )
+    stored = func.json_extract_path_text(cast(outcome.c.metadata_json, JSON), "request_outcome")
+    result = case(
+        (outcome.c.event_type == "response.completed", "succeeded"),
+        (outcome.c.event_type.in_(FAILED_REQUEST_EVENTS) | (outcome.c.status_code >= 400), "failed"),
+        (stored.in_(("failed", "succeeded", "pending")), stored),
+        (outcome.c.status_code < 400, "succeeded"),
+        else_="pending",
+    )
+    bucket = func.date_trunc(granularity, starts.c.created_at)
+    return db.execute(
+        select(
+            bucket.label("bucket"),
+            starts.c.user_id,
+            UserDb.name,
+            func.count().filter(result == "failed").label("failed"),
+            func.count().label("total"),
+        )
+        .select_from(starts)
+        .join(outcome, outcome.c.request_id == starts.c.request_id)
+        .outerjoin(UserDb, UserDb.id == starts.c.user_id)
+        .where(result.in_(("succeeded", "failed")))
+        .group_by(bucket, starts.c.user_id, UserDb.name)
+    ).all()
 
 
 def _scope_clauses(
@@ -264,7 +320,9 @@ def activity(
         # An explicit end with no start is the dashboard's "All time" range. Anchor the
         # series at the first matching request instead of silently truncating it to 30 days.
         earliest = db.query(func.min(UsageRecordDb.created_at)).filter(*_scope_clauses(None, end, rng.user_id, rng.model)).scalar()
-        start = _utc(earliest) if earliest is not None else end - timedelta(days=1)
+        earliest_event = db.query(func.min(ProxyEventDb.created_at)).filter(*_request_start_scope(rng), ProxyEventDb.created_at < end).scalar()
+        first_seen = [value for value in (earliest, earliest_event) if value is not None]
+        start = min(map(_utc, first_seen)) if first_seen else end - timedelta(days=1)
     else:
         start = end - timedelta(days=30)
     if end <= start:
@@ -334,6 +392,12 @@ def activity(
         user_counts.setdefault(key(row.bucket), {})[uid] = int(row.requests)
         user_names[uid] = row.name or "Deleted user"
 
+    request_outcomes = {}
+    for row in _request_outcome_rows(db, rng, start, end, granularity):
+        uid = str(row.user_id)
+        request_outcomes.setdefault(key(row.bucket), {})[uid] = {"failed": row.failed, "total": row.total}
+        user_names.setdefault(uid, row.name or "Deleted user")
+
     def distribution_values(row, side):
         if row is None or not row.samples:
             return None
@@ -353,6 +417,7 @@ def activity(
                 model_tps=tps_by_bucket.get(bucket_key, {}),
                 requests_by_model=model_counts.get(bucket_key, {}),
                 requests_by_user=user_counts.get(bucket_key, {}),
+                request_outcomes_by_user=request_outcomes.get(bucket_key, {}),
                 input_distribution=distribution_values(row, "input"),
                 output_distribution=distribution_values(row, "output"),
             )

@@ -154,9 +154,15 @@ export interface TokenDistributionPoint {
     p90: number;
 }
 
+export interface RequestOutcomeCounts {
+    failed: number;
+    total: number;
+}
+
 export interface ActivityPoint {
     requests_by_model: Record<string, number>;
     requests_by_user: Record<string, number>;
+    request_outcomes_by_user?: Record<string, RequestOutcomeCounts>;
     input_distribution: TokenDistributionPoint | null;
     output_distribution: TokenDistributionPoint | null;
     model_tps: Record<string, number>;

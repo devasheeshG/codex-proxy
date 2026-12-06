@@ -10,7 +10,7 @@ import {
     XAxis,
     YAxis,
 } from "recharts";
-import { ActivityResponse } from "@/lib/types";
+import { ActivityResponse, RequestOutcomeCounts } from "@/lib/types";
 import { formatCompactNumber } from "@/lib/format";
 import {
     groupRequestUsers,
@@ -22,14 +22,16 @@ import {
 } from "@/lib/requestAnalytics";
 import { STACK_COLORS } from "@/components/Charts";
 
-type View = "tps" | "models" | "users";
+type View = "tps" | "models" | "users" | "failures";
 const VIEWS: { value: View; label: string }[] = [
     { value: "tps", label: "TPS" },
     { value: "models", label: "Requests by model" },
     { value: "users", label: "Requests by user" },
+    { value: "failures", label: "Failure rate by user" },
 ];
 const AXIS = "var(--color-chart-axis)";
 const GRID = "var(--color-chart-grid)";
+const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 2 });
 function colorFor(index: number) {
     return index < STACK_COLORS.length
         ? STACK_COLORS[index]
@@ -60,66 +62,73 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
     const [hidden, setHidden] = useState<Set<string>>(new Set());
     const id = useId();
     const hourly = activity.granularity === "hour";
-    const userBuckets = useMemo(
-        () => groupRequestUsers(activity.points.map((point) => point.requests_by_user ?? {})),
-        [activity],
-    );
+    const userView = view === "users" || view === "failures";
+    const failureView = view === "failures";
+    const buckets = useMemo(() => {
+        if (view === "users")
+            return groupRequestUsers(activity.points.map((point) => point.requests_by_user ?? {}));
+        return activity.points.map((point) => {
+            if (view === "tps") return point.model_tps;
+            if (view === "models") return point.requests_by_model;
+            return Object.fromEntries(
+                Object.entries(point.request_outcomes_by_user ?? {})
+                    .filter(([, counts]) => counts.total > 0)
+                    .map(([key, counts]) => [key, counts.failed / counts.total]),
+            );
+        });
+    }, [activity, view]);
+
     const series = useMemo(() => {
         const totals = new Map<string, number>();
-        for (const [index, point] of activity.points.entries()) {
-            const values =
-                view === "tps"
-                    ? point.model_tps
-                    : view === "users"
-                      ? userBuckets[index]
-                      : point.requests_by_model;
-            for (const [key, value] of Object.entries(values ?? {}))
-                totals.set(key, (totals.get(key) ?? 0) + value);
+        for (const [index, bucket] of buckets.entries()) {
+            for (const [key, value] of Object.entries(bucket ?? {})) {
+                const count = failureView
+                    ? (activity.points[index].request_outcomes_by_user?.[key].failed ?? 0)
+                    : value;
+                totals.set(key, (totals.get(key) ?? 0) + count);
+            }
         }
-        const colorKeys =
-            view === "users"
-                ? [...totals.keys()].sort()
-                : Array.from(
-                      new Set(
-                          activity.points.flatMap((point) => [
-                              ...Object.keys(point.requests_by_model ?? {}),
-                              ...Object.keys(point.model_tps ?? {}),
-                          ]),
-                      ),
-                  ).sort();
+        const colorKeys = userView
+            ? [...totals.keys()].sort()
+            : [
+                  ...new Set(
+                      activity.points.flatMap((point) => [
+                          ...Object.keys(point.requests_by_model ?? {}),
+                          ...Object.keys(point.model_tps ?? {}),
+                      ]),
+                  ),
+              ].sort();
         return [...totals.keys()]
-            .sort((a, b) =>
-                view === "users" ? (totals.get(b) ?? 0) - (totals.get(a) ?? 0) : a.localeCompare(b),
+            .sort(
+                (a, b) =>
+                    (userView ? (totals.get(b) ?? 0) - (totals.get(a) ?? 0) : 0) ||
+                    a.localeCompare(b),
             )
             .map((key) => ({
                 id: key,
                 key: requestSeriesKey(view, key),
                 label:
-                    view === "users"
-                        ? key === OTHERS_ID
-                            ? "Others"
-                            : (activity.user_names?.[key] ?? "Deleted user")
-                        : key,
+                    key === OTHERS_ID
+                        ? "Others"
+                        : userView
+                          ? (activity.user_names?.[key] ?? "Deleted user")
+                          : key,
                 color:
-                    view === "users" && key === OTHERS_ID
-                        ? "var(--color-fog-400)"
-                        : colorFor(colorKeys.indexOf(key)),
+                    key === OTHERS_ID ? "var(--color-fog-400)" : colorFor(colorKeys.indexOf(key)),
             }));
-    }, [activity, view, userBuckets]);
+    }, [activity, buckets, failureView, userView, view]);
     const visible = series.filter((s) => !hidden.has(`${view}:${s.id}`));
     const effectiveHidden = visible.length ? hidden : new Set<string>();
-    const data = activity.points.map((point, index) => {
-        const values =
-            view === "tps"
-                ? point.model_tps
-                : view === "users"
-                  ? userBuckets[index]
-                  : point.requests_by_model;
-        return {
-            ...dates(point.ts, hourly),
-            ...requestChartRow(point.ts, values, series, view === "tps" ? null : 0),
-        };
-    });
+    const data = activity.points.map((point, index) => ({
+        ...dates(point.ts, hourly),
+        ...requestChartRow(
+            point.ts,
+            buckets[index],
+            series,
+            view === "tps" || failureView ? null : 0,
+        ),
+        outcomes: failureView ? point.request_outcomes_by_user : undefined,
+    }));
     return (
         <section
             aria-label="Request analytics"
@@ -132,7 +141,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                 <div
                     role="tablist"
                     aria-label="Request analytics view"
-                    className="border-ink-700 bg-ink-900 grid grid-cols-3 gap-1 rounded-lg border p-1 xl:grid-cols-3"
+                    className="border-ink-700 bg-ink-900 grid grid-cols-2 gap-1 rounded-lg border p-1 sm:grid-cols-4"
                 >
                     {VIEWS.map((tab) => (
                         <button
@@ -174,11 +183,16 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                 aria-labelledby={`${id}-${view}`}
                 className="border-ink-700 min-w-0 border-t px-3 py-5 sm:px-5"
             >
+                {failureView ? (
+                    <p className="text-fog-400 mb-3 text-xs">
+                        Failed requests as a share of finalized requests in each time bucket.
+                    </p>
+                ) : null}
                 {series.length ? (
                     <>
                         <div
                             className="mb-5 flex max-h-28 flex-wrap gap-x-4 gap-y-1 overflow-y-auto"
-                            aria-label={view === "users" ? "User series" : "Model series"}
+                            aria-label={userView ? "User series" : "Model series"}
                         >
                             {series.map((s) => {
                                 const isHidden = effectiveHidden.has(`${view}:${s.id}`);
@@ -204,7 +218,9 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                             style={{ backgroundColor: s.color }}
                                         />
                                         <span className="truncate font-mono" title={s.label}>
-                                            {s.label.replace(/^(gpt-|claude-)/, "")}
+                                            {userView
+                                                ? s.label
+                                                : s.label.replace(/^(gpt-|claude-)/, "")}
                                         </span>
                                     </button>
                                 );
@@ -239,10 +255,20 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                         axisLine={false}
                                         width={44}
                                         tick={{ fontSize: 11 }}
-                                        domain={[0, "auto"]}
-                                        allowDecimals={view === "tps"}
+                                        domain={
+                                            failureView
+                                                ? [
+                                                      0,
+                                                      (max: number) =>
+                                                          Math.min(1, Math.max(0.01, max * 1.1)),
+                                                  ]
+                                                : [0, "auto"]
+                                        }
+                                        allowDecimals={view === "tps" || failureView}
                                         tickFormatter={(value: number) =>
-                                            String(formatCompactNumber(value))
+                                            failureView
+                                                ? percent.format(value)
+                                                : String(formatCompactNumber(value))
                                         }
                                     />
                                     <Tooltip
@@ -262,24 +288,44 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                                     <p className="text-fog-400 mb-2">
                                                         {String(row.label ?? "")}
                                                     </p>
-                                                    {entries.map((p) => (
-                                                        <div
-                                                            key={p.key}
-                                                            className="flex justify-between gap-4 py-1"
-                                                        >
-                                                            <span
-                                                                className="truncate"
-                                                                style={{ color: p.color }}
+                                                    {entries.map((p) => {
+                                                        const counts = (
+                                                            row.outcomes as
+                                                                | Record<
+                                                                      string,
+                                                                      RequestOutcomeCounts
+                                                                  >
+                                                                | undefined
+                                                        )?.[p.id];
+                                                        return (
+                                                            <div
+                                                                key={p.key}
+                                                                className="flex justify-between gap-4 py-1"
                                                             >
-                                                                {p.label}
-                                                            </span>
-                                                            <span className="shrink-0 font-mono tabular-nums">
-                                                                {view === "tps"
-                                                                    ? `${Number(p.value).toFixed(2)} t/s`
-                                                                    : `${Number(p.value).toLocaleString()} req`}
-                                                            </span>
-                                                        </div>
-                                                    ))}
+                                                                <span
+                                                                    className="truncate"
+                                                                    style={{ color: p.color }}
+                                                                >
+                                                                    {p.label}
+                                                                </span>
+                                                                <span className="shrink-0 font-mono tabular-nums">
+                                                                    {view === "tps"
+                                                                        ? `${Number(p.value).toFixed(2)} t/s`
+                                                                        : failureView
+                                                                          ? percent.format(p.value)
+                                                                          : `${p.value.toLocaleString()} req`}
+                                                                    {counts ? (
+                                                                        <span className="text-fog-400 ml-2">
+                                                                            {counts.failed.toLocaleString()}
+                                                                            /
+                                                                            {counts.total.toLocaleString()}{" "}
+                                                                            failed
+                                                                        </span>
+                                                                    ) : null}
+                                                                </span>
+                                                            </div>
+                                                        );
+                                                    })}
                                                 </div>
                                             );
                                         }}
@@ -307,7 +353,9 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                     <div className="text-fog-400 flex h-[280px] items-center justify-center text-sm">
                         {view === "tps"
                             ? "No TPS measurements in this range."
-                            : "No requests in this range."}
+                            : failureView
+                              ? "No finalized requests in this range."
+                              : "No requests in this range."}
                     </div>
                 )}
             </div>

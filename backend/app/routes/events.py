@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.utils import security
+from app.utils.events import FAILED_REQUEST_EVENTS, REQUEST_OUTCOME_EVENTS
 from app.utils.models.api import ProxyEvent, ProxyEventPage
 from app.utils.models.api.events import EventGroup, EventRequestSummary
 from app.utils.postgres import AccountDb, OpenAIFallbackDb, ProxyEventDb, UsageRecordDb, UserDb, get_db
@@ -131,9 +132,7 @@ def list_events(
         db.query(ProxyEventDb)
         .filter(
             ProxyEventDb.request_id.in_(request_ids),
-            ProxyEventDb.event_type.in_(
-                ["response.completed", "response.failed", "response.interrupted", "request.exhausted", "response.returned", "account.limit_reset"]
-            ),
+            ProxyEventDb.event_type.in_((*REQUEST_OUTCOME_EVENTS, "account.limit_reset")),
         )
         .order_by(desc(ProxyEventDb.created_at), desc(ProxyEventDb.id))
         .all()
@@ -146,7 +145,7 @@ def list_events(
             continue
         if outcome.event_type in {"response.completed", "account.limit_reset"}:
             outcomes[outcome.request_id] = "succeeded"
-        elif outcome.event_type in {"response.failed", "response.interrupted", "request.exhausted"} or (outcome.status_code or 0) >= 400:
+        elif outcome.event_type in FAILED_REQUEST_EVENTS or (outcome.status_code or 0) >= 400:
             outcomes[outcome.request_id] = "failed"
         else:
             try:
