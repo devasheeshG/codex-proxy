@@ -2596,7 +2596,7 @@ async def proxy_responses(
                             if delay:
                                 # Keep the downstream stream alive while slots and
                                 # cooldowns recover, even with a paid fallback ready.
-                                db.rollback()
+                                db.commit()
                                 yield b": proxy waiting for capacity\n\n"
                                 await asyncio.sleep(delay)
                                 excluded.clear()
