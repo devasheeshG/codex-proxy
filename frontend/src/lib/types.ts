@@ -163,6 +163,7 @@ export interface ActivityPoint {
     requests_by_model: Record<string, number>;
     requests_by_user: Record<string, number>;
     request_outcomes_by_user?: Record<string, RequestOutcomeCounts>;
+    fallback_requests_by_user?: Record<string, number>;
     input_distribution: TokenDistributionPoint | null;
     output_distribution: TokenDistributionPoint | null;
     model_tps: Record<string, number>;

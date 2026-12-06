@@ -193,6 +193,7 @@ class ActivityPoint(BaseModel):
     requests_by_model: dict[str, int] = Field(default_factory=dict)
     requests_by_user: dict[str, int] = Field(default_factory=dict)
     request_outcomes_by_user: dict[str, RequestOutcomeCounts] = Field(default_factory=dict)
+    fallback_requests_by_user: dict[str, int] = Field(default_factory=dict)
     input_distribution: Optional[TokenDistributionPoint] = None
     output_distribution: Optional[TokenDistributionPoint] = None
     model_tps: dict[str, float] = Field(default_factory=dict)
