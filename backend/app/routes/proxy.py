@@ -1852,36 +1852,49 @@ async def proxy_responses(
     chosen_id: Optional[uuid.UUID] = None
     chosen_fallback_id: Optional[uuid.UUID] = None
 
-    max_attempts = db.query(AccountDb).count()
-    pool_wait_deadline = asyncio.get_running_loop().time() + max(0, settings.POOL_WAIT_TIMEOUT_SECONDS)
-    pool_wait_slots = max(0, int(settings.POOL_WAIT_TIMEOUT_SECONDS / max(settings.POOL_WAIT_POLL_INTERVAL_SECONDS, 0.1))) + 1
+    pool_wait_deadline = None
     model_rejected = False
+    pool_model = str(request_model) if request_model else None
 
-    for _ in range(max_attempts + pool_wait_slots):
-        account = rotation.select_account(db, user, excluded, model=str(request_model) if request_model else None)
+    def start_pool_wait() -> None:
+        nonlocal pool_wait_deadline
+        if pool_wait_deadline is None:
+            pool_wait_deadline = asyncio.get_running_loop().time() + max(0, settings.POOL_WAIT_TIMEOUT_SECONDS)
+
+    def pool_retry_delay() -> float:
+        if pool_wait_deadline is None:
+            return 0
+        remaining = pool_wait_deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            return 0
+        candidates = db.query(AccountDb).filter(
+            AccountDb.status != AccountStatus.DISABLED,
+            AccountDb.provider_health != ProviderHealth.REAUTH_REQUIRED,
+            AccountDb.chatgpt_account_id.is_not(None),
+        )
+        if not any(pool_model is None or rotation.supports_model(account, pool_model) is not False for account in candidates):
+            return 0
+        return min(max(0.01, settings.POOL_WAIT_POLL_INTERVAL_SECONDS), remaining)
+
+    while True:
+        account = rotation.select_account(db, user, excluded, model=pool_model)
         if account is None:
-            recovered_id = _recover_exhausted_accounts_with_cached_credits(db, model=str(request_model) if request_model else None)
+            recovered_id = _recover_exhausted_accounts_with_cached_credits(db, model=pool_model)
             if recovered_id is not None:
                 excluded.discard(recovered_id)
-                account = rotation.select_account(db, user, excluded, model=str(request_model) if request_model else None)
+                account = rotation.select_account(db, user, excluded, model=pool_model)
         if account is None:
-            # Cooldowns and quota refreshes are asynchronous. Hold the request
-            # for a bounded period and re-read the database before giving up;
-            # this prevents a short pool dip from becoming a client 503.
-            now_monotonic = asyncio.get_running_loop().time()
-            recoverable = (
-                db.query(AccountDb)
-                .filter(
-                    AccountDb.status != AccountStatus.DISABLED,
-                    AccountDb.provider_health != ProviderHealth.REAUTH_REQUIRED,
-                )
-                .count()
-                > 0
-            )
-            if not recoverable or now_monotonic >= pool_wait_deadline:
+            start_pool_wait()
+            delay = pool_retry_delay()
+            if not delay:
                 break
-            await asyncio.sleep(min(settings.POOL_WAIT_POLL_INTERVAL_SECONDS, pool_wait_deadline - now_monotonic))
-            db.expire_all()
+            if await request.is_disconnected():
+                raise HTTPException(status_code=499, detail="Client disconnected while waiting for pool capacity.")
+            # Commit the request reservation and release the connection while waiting.
+            db.commit()
+            await asyncio.sleep(delay)
+            if await request.is_disconnected():
+                raise HTTPException(status_code=499, detail="Client disconnected while waiting for pool capacity.")
             excluded.clear()
             continue
         if not account.chatgpt_account_id:
@@ -1901,6 +1914,7 @@ async def proxy_responses(
                 is_internal = await _is_upstream_internal_auth_failure(candidate)
                 await candidate.aclose()
                 if is_internal:
+                    start_pool_wait()
                     logger.warning(
                         "Pooled account %s received an upstream-internal 401 (Codex gateway authenticated the token "
                         "but its own backend key was rejected); treating as transient",
@@ -1933,6 +1947,7 @@ async def proxy_responses(
                     is_internal_retry = await _is_upstream_internal_auth_failure(candidate)
                     await candidate.aclose()
                     if is_internal_retry:
+                        start_pool_wait()
                         logger.warning(
                             "Pooled account %s received upstream-internal 401 after force-refresh; treating as transient",
                             account.label,
@@ -1956,6 +1971,7 @@ async def proxy_responses(
                     excluded.add(account.id)
                     continue
         except (account_limiter.AccountBusy, egress.EgressUnavailable) as exc:
+            start_pool_wait()
             logger.info("Pooled account %s cannot acquire request capacity: %s", account.label, exc)
             _emit_event(
                 request,
@@ -1968,6 +1984,7 @@ async def proxy_responses(
             excluded.add(account.id)
             continue
         except Exception:  # noqa: BLE001
+            start_pool_wait()
             logger.exception("Pooled account %s failed before receiving a response", account.label)
             _emit_event(
                 request,
@@ -1981,6 +1998,7 @@ async def proxy_responses(
             continue
 
         if await _is_capacity_unavailable(candidate):
+            start_pool_wait()
             _emit_event(
                 request,
                 "account.capacity",
@@ -2018,6 +2036,7 @@ async def proxy_responses(
             or candidate.extensions.get("proxy_pre_output_failure", False)
             or candidate.status_code >= 500
         ):
+            start_pool_wait()
             await candidate.aclose()
             transient_seconds = max(1, min(settings.TRANSIENT_UPSTREAM_COOLDOWN_SECONDS, account.cooldown_seconds))
             rotation.mark_cooldown(db, account, transient_seconds)
@@ -2133,6 +2152,8 @@ async def proxy_responses(
         )
         if fallback is None:
             break
+        if await request.is_disconnected():
+            raise HTTPException(status_code=499, detail="Client disconnected before API fallback.")
         _emit_event(request, "fallback.attempt", user_id=user.id, api_key_id=key.id, fallback_provider_id=fallback.id)
         try:
             candidate = await _send_fallback_with_egress(
@@ -2530,7 +2551,6 @@ async def proxy_responses(
         finished = False
         active_response = response
         active_account = chosen_id
-        retry_deadline = asyncio.get_running_loop().time() + max(0, settings.POOL_WAIT_TIMEOUT_SECONDS)
         try:
             while True:
                 try:
@@ -2544,6 +2564,7 @@ async def proxy_responses(
                     # output was committed. Keep the client stream alive and
                     # move to the next eligible account instead of surfacing
                     # a mid-turn response.failed event.
+                    start_pool_wait()
                     await active_response.aclose()
                     if active_account is not None:
                         excluded.add(active_account)
@@ -2563,28 +2584,27 @@ async def proxy_responses(
                     else:
                         if chosen_fallback_id is not None:
                             excluded_fallbacks.add(chosen_fallback_id)
-                    deadline = retry_deadline
                     recovered = False
                     while True:
+                        if await request.is_disconnected():
+                            return
                         db.expire_all()
-                        next_account = rotation.select_account(db, user, excluded, model=str(request_model) if request_model else None)
+                        next_account = rotation.select_account(db, user, excluded, model=pool_model)
                         next_fallback = None
-                        if next_account is None and user.fallback_enabled:
-                            next_fallback = openai_fallbacks.select_provider(
-                                db, excluded_fallbacks, model=str(request_model) if request_model else None
-                            )
+                        if next_account is None:
+                            delay = pool_retry_delay()
+                            if delay:
+                                # Keep the downstream stream alive while slots and
+                                # cooldowns recover, even with a paid fallback ready.
+                                db.rollback()
+                                yield b": proxy waiting for capacity\n\n"
+                                await asyncio.sleep(delay)
+                                excluded.clear()
+                                continue
+                            if user.fallback_enabled:
+                                next_fallback = openai_fallbacks.select_provider(db, excluded_fallbacks, model=pool_model)
                         if next_account is None and next_fallback is None:
-                            if asyncio.get_running_loop().time() >= deadline:
-                                break
-                            # Pool slots/cooldowns can recover asynchronously. Comments keep
-                            # the established downstream stream alive while we wait.
-                            yield b": proxy waiting for capacity\n\n"
-                            await asyncio.sleep(
-                                min(max(0.01, settings.POOL_WAIT_POLL_INTERVAL_SECONDS), max(0, deadline - asyncio.get_running_loop().time()))
-                            )
-                            excluded.clear()
-                            excluded_fallbacks.clear()
-                            continue
+                            break
                         candidate = None
                         try:
                             if next_account is not None:

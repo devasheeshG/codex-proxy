@@ -1,13 +1,18 @@
 # Path: tests/test_fallbacks.py
 # Description: CRUD, secret handling, spend caps, and routing tests for OpenAI-compatible fallbacks.
 
+import asyncio
 import json
 from datetime import datetime, timezone
+from threading import Timer
+from time import monotonic
 
 import httpx
+import pytest
 import respx
 
-from app.utils import crypto, openai_fallbacks
+from app.routes import proxy
+from app.utils import account_limiter, crypto, openai_fallbacks
 from app.utils.postgres import OpenAIFallbackDb, UsageRecordDb
 from app.utils.postgres.base import SessionFactory
 
@@ -130,6 +135,66 @@ def test_proxy_uses_fallback_only_when_subscription_pool_cannot_serve(
         assert str(record.fallback_provider_id) == fallback["id"]
         assert record.account_id is None
         assert record.billed_cost_usd > 0
+
+
+@pytest.mark.parametrize("slot_frees", [True, False])
+@pytest.mark.respx(assert_all_called=False)
+def test_stream_recovery_waits_for_pool_before_fallback(client, admin_headers, make_user, seed_account, monkeypatch, respx_mock, slot_frees):
+    _create(client, admin_headers)
+    seed_account("stream-error")
+    waiting_account = seed_account("busy-account")
+    key = make_user("pool-wait-user", fallback_enabled=True)
+    monkeypatch.setattr(proxy, "_SSE_PREFETCH_SECONDS", 0.02)
+    monkeypatch.setattr(proxy.settings, "POOL_WAIT_TIMEOUT_SECONDS", 1)
+    monkeypatch.setattr(proxy.settings, "POOL_WAIT_POLL_INTERVAL_SECONDS", 0.04)
+    monkeypatch.setattr(proxy.settings, "MAX_CONCURRENT_REQUESTS_PER_ACCOUNT", 1)
+    monkeypatch.setattr(proxy.settings, "TRANSIENT_UPSTREAM_COOLDOWN_SECONDS", 5)
+    lease = account_limiter.try_acquire(waiting_account, 1)
+    release_slot = Timer(0.2, lease.release)
+    error_at = None
+
+    class ErrorStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal error_at
+            yield b'data: {"type":"response.created","response":{"id":"resp_first"}}\n\n'
+            await asyncio.sleep(0.08)
+            if slot_frees:
+                release_slot.start()
+            error_at = monotonic()
+            yield b'data: {"type":"error","error":{"code":"server_error","message":"Try again"}}\n\n'
+
+    sse_headers = {"content-type": "text/event-stream"}
+    pool = respx_mock.post("https://chatgpt.com/backend-api/codex/responses").mock(
+        side_effect=[
+            httpx.Response(200, headers=sse_headers, stream=ErrorStream()),
+            httpx.Response(200, headers=sse_headers, content=_completed_sse()),
+        ],
+    )
+
+    def fallback_response(_request):
+        assert error_at is not None and monotonic() - error_at >= 1
+        return httpx.Response(200, headers=sse_headers, content=_completed_sse())
+
+    fallback = respx_mock.post("https://fallback.example/v1/responses").mock(side_effect=fallback_response)
+    try:
+        response = client.post(
+            "/api/v1/responses",
+            headers={"Authorization": f"Bearer {key}"},
+            json={"model": "gpt-6-sol", "input": "Reply OK", "stream": True},
+        )
+    finally:
+        if release_slot.ident is not None:
+            release_slot.join()
+        lease.release()
+
+    assert response.status_code == 200, response.text
+    assert "response.completed" in response.text
+    assert ": proxy waiting for capacity" in response.text
+    assert fallback.call_count == (0 if slot_frees else 1)
+    assert pool.call_count == (2 if slot_frees else 1)
+    with SessionFactory() as db:
+        usage = db.query(UsageRecordDb).one()
+        assert (usage.account_id == waiting_account) == slot_frees
 
 
 @respx.mock
