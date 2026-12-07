@@ -24,12 +24,13 @@ import {
 } from "@/lib/requestAnalytics";
 import { STACK_COLORS } from "@/components/Charts";
 
-type View = "tps" | "models" | "users" | "failures" | "fallbacks";
+type View = "tps" | "models" | "users" | "pooledFailures" | "failures" | "fallbacks";
 const VIEWS: { value: View; label: string }[] = [
     { value: "tps", label: "TPS" },
     { value: "models", label: "Requests by model" },
     { value: "users", label: "Requests by user" },
-    { value: "failures", label: "Failure rate by user" },
+    { value: "pooledFailures", label: "Pooled account failure rate by user" },
+    { value: "failures", label: "Total failure rate by user" },
     { value: "fallbacks", label: "Fallback rate by user" },
 ];
 const AXIS = "var(--color-chart-axis)";
@@ -65,18 +66,23 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
     const [hidden, setHidden] = useState<Set<string>>(new Set());
     const id = useId();
     const hourly = activity.granularity === "hour";
-    const userView = view === "users" || view === "failures" || view === "fallbacks";
+    const userView =
+        view === "users" ||
+        view === "pooledFailures" ||
+        view === "failures" ||
+        view === "fallbacks";
+    const pooledFailureView = view === "pooledFailures";
     const failureView = view === "failures";
     const fallbackView = view === "fallbacks";
-    const rateView = failureView || fallbackView;
+    const rateView = pooledFailureView || failureView || fallbackView;
     const outcomeBuckets = useMemo(
         () =>
-            failureView || fallbackView
+            pooledFailureView || failureView || fallbackView
                 ? groupRequestOutcomes(
                       activity.points.map((point) => point.request_outcomes_by_user ?? {}),
                   )
                 : [],
-        [activity, failureView, fallbackView],
+        [activity, failureView, fallbackView, pooledFailureView],
     );
     const fallbackBuckets = useMemo(
         () =>
@@ -86,9 +92,28 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
             ),
         [activity],
     );
+    const pooledFailureBuckets = useMemo(
+        () =>
+            groupRequestCountsByTotals(
+                activity.points.map((point) => point.pooled_failure_requests_by_user ?? {}),
+                activity.points.map((point) => point.request_outcomes_by_user ?? {}),
+            ),
+        [activity],
+    );
     const buckets = useMemo(() => {
         if (view === "users")
             return groupRequestUsers(activity.points.map((point) => point.requests_by_user ?? {}));
+        if (view === "pooledFailures")
+            return pooledFailureBuckets.map((bucket, index) =>
+                Object.fromEntries(
+                    Object.entries(bucket)
+                        .filter(
+                            ([key, count]) =>
+                                count > 0 && (outcomeBuckets[index]?.[key]?.total ?? 0) > 0,
+                        )
+                        .map(([key, count]) => [key, count / outcomeBuckets[index][key].total]),
+                ),
+            );
         if (view === "failures")
             return outcomeBuckets.map((bucket) =>
                 Object.fromEntries(
@@ -100,16 +125,18 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
         if (view === "fallbacks")
             return fallbackBuckets.map((bucket, index) =>
                 Object.fromEntries(
-                    Object.entries(bucket).map(([key, count]) => [
-                        key,
-                        count / Math.max(1, outcomeBuckets[index]?.[key]?.total ?? 0),
-                    ]),
+                    Object.entries(bucket)
+                        .filter(
+                            ([key, count]) =>
+                                count > 0 && (outcomeBuckets[index]?.[key]?.total ?? 0) > 0,
+                        )
+                        .map(([key, count]) => [key, count / outcomeBuckets[index][key].total]),
                 ),
             );
         return activity.points.map((point) =>
             view === "tps" ? point.model_tps : point.requests_by_model,
         );
-    }, [activity, fallbackBuckets, outcomeBuckets, view]);
+    }, [activity, fallbackBuckets, outcomeBuckets, pooledFailureBuckets, view]);
 
     const series = useMemo(() => {
         const totals = new Map<string, number>();
@@ -117,9 +144,11 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
             for (const [key, value] of Object.entries(bucket ?? {})) {
                 const count = failureView
                     ? (outcomeBuckets[index]?.[key]?.failed ?? 0)
-                    : fallbackView
-                      ? (fallbackBuckets[index]?.[key] ?? 0)
-                      : value;
+                    : pooledFailureView
+                      ? (pooledFailureBuckets[index]?.[key] ?? 0)
+                      : fallbackView
+                        ? (fallbackBuckets[index]?.[key] ?? 0)
+                        : value;
                 totals.set(key, (totals.get(key) ?? 0) + count);
             }
         }
@@ -157,6 +186,8 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
         failureView,
         fallbackBuckets,
         fallbackView,
+        pooledFailureBuckets,
+        pooledFailureView,
         outcomeBuckets,
         userView,
         view,
@@ -165,14 +196,10 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
     const effectiveHidden = visible.length ? hidden : new Set<string>();
     const data = activity.points.map((point, index) => ({
         ...dates(point.ts, hourly),
-        ...requestChartRow(
-            point.ts,
-            buckets[index],
-            series,
-            view === "tps" || failureView ? null : 0,
-        ),
+        ...requestChartRow(point.ts, buckets[index], series, view === "tps" || rateView ? null : 0),
         outcomes: rateView ? outcomeBuckets[index] : undefined,
         fallbacks: fallbackView ? fallbackBuckets[index] : undefined,
+        pooledFailures: pooledFailureView ? pooledFailureBuckets[index] : undefined,
     }));
     return (
         <section
@@ -186,7 +213,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                 <div
                     role="tablist"
                     aria-label="Request analytics view"
-                    className="border-ink-700 bg-ink-900 grid grid-cols-2 gap-1 rounded-lg border p-1 sm:grid-cols-4"
+                    className="border-ink-700 bg-ink-900 grid grid-cols-2 gap-1 rounded-lg border p-1 sm:grid-cols-3"
                 >
                     {VIEWS.map((tab) => (
                         <button
@@ -228,7 +255,12 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                 aria-labelledby={`${id}-${view}`}
                 className="border-ink-700 min-w-0 border-t px-3 py-5 sm:px-5"
             >
-                {failureView ? (
+                {pooledFailureView ? (
+                    <p className="text-fog-400 mb-3 text-xs">
+                        Requests with at least one pooled-account failure as a share of finalized
+                        requests in each time bucket.
+                    </p>
+                ) : failureView ? (
                     <p className="text-fog-400 mb-3 text-xs">
                         Failed requests as a share of finalized requests in each time bucket.
                     </p>
@@ -301,7 +333,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                         width={44}
                                         tick={{ fontSize: 11 }}
                                         domain={
-                                            failureView || fallbackView
+                                            pooledFailureView || failureView || fallbackView
                                                 ? [
                                                       0,
                                                       (max: number) =>
@@ -310,10 +342,13 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                                 : [0, "auto"]
                                         }
                                         allowDecimals={
-                                            view === "tps" || failureView || fallbackView
+                                            view === "tps" ||
+                                            pooledFailureView ||
+                                            failureView ||
+                                            fallbackView
                                         }
                                         tickFormatter={(value: number) =>
-                                            failureView || fallbackView
+                                            pooledFailureView || failureView || fallbackView
                                                 ? percent.format(value)
                                                 : String(formatCompactNumber(value))
                                         }
@@ -345,13 +380,19 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                                                       >
                                                                     | undefined
                                                             )?.[entry.id];
-                                                            const count = fallbackView
+                                                            const count = pooledFailureView
                                                                 ? ((
-                                                                      row.fallbacks as
+                                                                      row.pooledFailures as
                                                                           | Record<string, number>
                                                                           | undefined
                                                                   )?.[entry.id] ?? 0)
-                                                                : counts?.failed;
+                                                                : fallbackView
+                                                                  ? ((
+                                                                        row.fallbacks as
+                                                                            | Record<string, number>
+                                                                            | undefined
+                                                                    )?.[entry.id] ?? 0)
+                                                                  : counts?.failed;
                                                             const value = rateView
                                                                 ? percent.format(entry.value)
                                                                 : view === "tps"
@@ -417,7 +458,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                     <div className="text-fog-400 flex h-[280px] items-center justify-center text-sm">
                         {view === "tps"
                             ? "No TPS measurements in this range."
-                            : failureView
+                            : pooledFailureView || failureView
                               ? "No finalized requests in this range."
                               : fallbackView
                                 ? "No fallback requests in this range."

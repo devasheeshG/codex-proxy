@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.logger import get_logger
 from app.utils import security, usage
-from app.utils.events import FAILED_REQUEST_EVENTS, REQUEST_OUTCOME_EVENTS
+from app.utils.events import FAILED_REQUEST_EVENTS, POOL_FAILURE_EVENTS, REQUEST_OUTCOME_EVENTS
 from app.utils.models.api import (
     ActivityPoint,
     ActivityResponse,
@@ -153,6 +153,32 @@ def _fallback_rows(db: Session, rng: TimeRange, start: datetime, end: datetime, 
         .select_from(rows)
         .join(UserDb, UserDb.id == rows.c.user_id)
         .group_by(bucket, rows.c.user_id, UserDb.name)
+    ).all()
+
+
+def _pooled_failure_rows(db: Session, rng: TimeRange, start: datetime, end: datetime, granularity: str):
+    event = ProxyEventDb
+    starts = (
+        select(event.request_id, event.user_id, event.created_at)
+        .where(*_request_start_scope(rng), event.created_at >= start, event.created_at < end)
+        .distinct(event.request_id)
+        .order_by(event.request_id, event.created_at, event.id)
+        .cte("pooled_failure_request_starts")
+    )
+    failed_requests = (
+        select(starts.c.request_id, starts.c.user_id, starts.c.created_at)
+        .select_from(starts)
+        .join(event, event.request_id == starts.c.request_id)
+        .where(event.event_type.in_(POOL_FAILURE_EVENTS), event.account_id.is_not(None), event.created_at >= starts.c.created_at)
+        .distinct()
+        .cte("pooled_failure_requests")
+    )
+    bucket = func.date_trunc(granularity, failed_requests.c.created_at)
+    return db.execute(
+        select(bucket.label("bucket"), failed_requests.c.user_id, UserDb.name, func.count().label("requests"))
+        .select_from(failed_requests)
+        .join(UserDb, UserDb.id == failed_requests.c.user_id)
+        .group_by(bucket, failed_requests.c.user_id, UserDb.name)
     ).all()
 
 
@@ -432,6 +458,11 @@ def activity(
         uid = str(row.user_id)
         fallback_counts.setdefault(key(row.bucket), {})[uid] = int(row.requests)
         user_names.setdefault(uid, row.name)
+    pooled_failure_counts = {}
+    for row in _pooled_failure_rows(db, rng, start, end, granularity):
+        uid = str(row.user_id)
+        pooled_failure_counts.setdefault(key(row.bucket), {})[uid] = int(row.requests)
+        user_names.setdefault(uid, row.name)
 
     def distribution_values(row, side):
         if row is None or not row.samples:
@@ -454,6 +485,7 @@ def activity(
                 requests_by_user=user_counts.get(bucket_key, {}),
                 request_outcomes_by_user=request_outcomes.get(bucket_key, {}),
                 fallback_requests_by_user=fallback_counts.get(bucket_key, {}),
+                pooled_failure_requests_by_user=pooled_failure_counts.get(bucket_key, {}),
                 input_distribution=distribution_values(row, "input"),
                 output_distribution=distribution_values(row, "output"),
             )
