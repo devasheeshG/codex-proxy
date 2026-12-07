@@ -137,13 +137,15 @@ def test_proxy_uses_fallback_only_when_subscription_pool_cannot_serve(
         assert record.billed_cost_usd > 0
 
 
-@pytest.mark.parametrize("slot_frees", [True, False])
+@pytest.mark.parametrize(("slot_frees", "fallback_enabled"), [(True, True), (False, True), (False, False)])
 @pytest.mark.respx(assert_all_called=False)
-def test_stream_recovery_waits_for_pool_before_fallback(client, admin_headers, make_user, seed_account, monkeypatch, respx_mock, slot_frees):
+def test_stream_recovery_waits_for_pool_before_fallback(
+    client, admin_headers, make_user, seed_account, monkeypatch, respx_mock, slot_frees, fallback_enabled
+):
     _create(client, admin_headers)
     seed_account("stream-error")
     waiting_account = seed_account("busy-account")
-    key = make_user("pool-wait-user", fallback_enabled=True)
+    key = make_user("pool-wait-user", fallback_enabled=fallback_enabled)
     monkeypatch.setattr(proxy, "_SSE_PREFETCH_SECONDS", 0.02)
     monkeypatch.setattr(proxy.settings, "POOL_WAIT_TIMEOUT_SECONDS", 1)
     monkeypatch.setattr(proxy.settings, "POOL_WAIT_POLL_INTERVAL_SECONDS", 0.04)
@@ -188,13 +190,20 @@ def test_stream_recovery_waits_for_pool_before_fallback(client, admin_headers, m
         lease.release()
 
     assert response.status_code == 200, response.text
-    assert "response.completed" in response.text
+    assert ("response.completed" in response.text) == (slot_frees or fallback_enabled)
+    assert ("capacity_exhausted" in response.text) == (not slot_frees and not fallback_enabled)
     assert ": proxy waiting for capacity" in response.text
-    assert fallback.call_count == (0 if slot_frees else 1)
+    assert fallback.call_count == int(not slot_frees and fallback_enabled)
     assert pool.call_count == (2 if slot_frees else 1)
     with SessionFactory() as db:
         usage = db.query(UsageRecordDb).one()
         assert (usage.account_id == waiting_account) == slot_frees
+        user_id = str(usage.user_id)
+
+    activity = client.get("/api/v1/stats/activity", params={"user_id": user_id}, headers=admin_headers)
+    assert activity.status_code == 200, activity.text
+    points = activity.json()["points"]
+    assert sum(point["pooled_failure_requests_by_user"].get(user_id, 0) for point in points) == int(not slot_frees)
 
 
 @respx.mock

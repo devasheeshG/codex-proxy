@@ -10,12 +10,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import JSON, and_, case, cast, func, select
+from sqlalchemy import JSON, and_, case, cast, exists, func, select
 from sqlalchemy.orm import Session
 
 from app.logger import get_logger
 from app.utils import security, usage
-from app.utils.events import FAILED_REQUEST_EVENTS, POOL_FAILURE_EVENTS, REQUEST_OUTCOME_EVENTS
+from app.utils.events import FAILED_REQUEST_EVENTS, REQUEST_OUTCOME_EVENTS
 from app.utils.models.api import (
     ActivityPoint,
     ActivityResponse,
@@ -99,7 +99,7 @@ def _request_outcome_rows(db: Session, rng: TimeRange, start: datetime, end: dat
     # Use the same latest-outcome ordering as Events. A later success
     # supersedes an earlier failure. An initial streaming 200 can be pending.
     outcome = (
-        select(event.request_id, event.event_type, event.status_code, event.metadata_json)
+        select(event.request_id, event.event_type, event.status_code, event.metadata_json, event.account_id)
         .join(starts, starts.c.request_id == event.request_id)
         .where(event.created_at >= start, event.event_type.in_(REQUEST_OUTCOME_EVENTS))
         .distinct(event.request_id)
@@ -114,6 +114,20 @@ def _request_outcome_rows(db: Session, rng: TimeRange, start: datetime, end: dat
         (outcome.c.status_code < 400, "succeeded"),
         else_="pending",
     )
+    # A request can reach fallback and still recover through the pool. Use
+    # the final route and count only finalized requests in this bucket.
+    left_pool = exists(
+        select(1).where(
+            event.request_id == starts.c.request_id,
+            event.event_type.in_(("fallback.attempt", "request.exhausted")),
+            event.created_at >= starts.c.created_at,
+        )
+    )
+    stream_pool_exhausted = (outcome.c.event_type == "response.failed") & (
+        func.json_extract_path_text(cast(outcome.c.metadata_json, JSON), "pool_exhausted") == "true"
+    )
+    pool_succeeded = (result == "succeeded") & outcome.c.account_id.is_not(None)
+    pool_failed = (left_pool | stream_pool_exhausted) & ~pool_succeeded
     bucket = func.date_trunc(granularity, starts.c.created_at)
     return db.execute(
         select(
@@ -121,6 +135,7 @@ def _request_outcome_rows(db: Session, rng: TimeRange, start: datetime, end: dat
             starts.c.user_id,
             UserDb.name,
             func.count().filter(result == "failed").label("failed"),
+            func.count().filter(pool_failed).label("pooled_failed"),
             func.count().label("total"),
         )
         .select_from(starts)
@@ -153,32 +168,6 @@ def _fallback_rows(db: Session, rng: TimeRange, start: datetime, end: datetime, 
         .select_from(rows)
         .join(UserDb, UserDb.id == rows.c.user_id)
         .group_by(bucket, rows.c.user_id, UserDb.name)
-    ).all()
-
-
-def _pooled_failure_rows(db: Session, rng: TimeRange, start: datetime, end: datetime, granularity: str):
-    event = ProxyEventDb
-    starts = (
-        select(event.request_id, event.user_id, event.created_at)
-        .where(*_request_start_scope(rng), event.created_at >= start, event.created_at < end)
-        .distinct(event.request_id)
-        .order_by(event.request_id, event.created_at, event.id)
-        .cte("pooled_failure_request_starts")
-    )
-    failed_requests = (
-        select(starts.c.request_id, starts.c.user_id, starts.c.created_at)
-        .select_from(starts)
-        .join(event, event.request_id == starts.c.request_id)
-        .where(event.event_type.in_(POOL_FAILURE_EVENTS), event.account_id.is_not(None), event.created_at >= starts.c.created_at)
-        .distinct()
-        .cte("pooled_failure_requests")
-    )
-    bucket = func.date_trunc(granularity, failed_requests.c.created_at)
-    return db.execute(
-        select(bucket.label("bucket"), failed_requests.c.user_id, UserDb.name, func.count().label("requests"))
-        .select_from(failed_requests)
-        .join(UserDb, UserDb.id == failed_requests.c.user_id)
-        .group_by(bucket, failed_requests.c.user_id, UserDb.name)
     ).all()
 
 
@@ -448,20 +437,17 @@ def activity(
         user_counts.setdefault(key(row.bucket), {})[uid] = int(row.requests)
         user_names[uid] = row.name
 
-    request_outcomes = {}
+    request_outcomes, pooled_failure_counts = {}, {}
     for row in _request_outcome_rows(db, rng, start, end, granularity):
         uid = str(row.user_id)
         request_outcomes.setdefault(key(row.bucket), {})[uid] = {"failed": row.failed, "total": row.total}
+        if row.pooled_failed:
+            pooled_failure_counts.setdefault(key(row.bucket), {})[uid] = int(row.pooled_failed)
         user_names.setdefault(uid, row.name)
     fallback_counts = {}
     for row in _fallback_rows(db, rng, start, end, granularity):
         uid = str(row.user_id)
         fallback_counts.setdefault(key(row.bucket), {})[uid] = int(row.requests)
-        user_names.setdefault(uid, row.name)
-    pooled_failure_counts = {}
-    for row in _pooled_failure_rows(db, rng, start, end, granularity):
-        uid = str(row.user_id)
-        pooled_failure_counts.setdefault(key(row.bucket), {})[uid] = int(row.requests)
         user_names.setdefault(uid, row.name)
 
     def distribution_values(row, side):

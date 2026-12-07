@@ -579,7 +579,7 @@ def _terminal_failure_frame(request_id: str, accumulator: usage.StreamUsageAccum
     return ("event: response.failed\ndata: " + json.dumps(payload, separators=(",", ":")) + "\n\n").encode()
 
 
-def _emit_stream_outcome(request, accumulator, finished, user_id, api_key_id, account_id, fallback_id, status_code):
+def _emit_stream_outcome(request, accumulator, finished, user_id, api_key_id, account_id, fallback_id, status_code, *, pool_exhausted=False):
     terminal = accumulator.terminal_response or {}
     # The client may close immediately after the terminal event; transport
     # EOF is not required once protocol completion has been observed.
@@ -589,6 +589,9 @@ def _emit_stream_outcome(request, accumulator, finished, user_id, api_key_id, ac
     event_type = (
         "response.completed" if succeeded else ("response.failed" if terminal or "error" in accumulator.event_types else "response.interrupted")
     )
+    metadata = {"request_outcome": "succeeded" if succeeded else "failed"}
+    if pool_exhausted:
+        metadata["pool_exhausted"] = True
     _emit_event(
         request,
         event_type,
@@ -597,7 +600,7 @@ def _emit_stream_outcome(request, accumulator, finished, user_id, api_key_id, ac
         account_id=account_id,
         fallback_provider_id=fallback_id,
         status_code=status_code,
-        metadata={"request_outcome": "succeeded" if succeeded else "failed"},
+        metadata=metadata,
     )
 
 
@@ -2549,6 +2552,7 @@ async def proxy_responses(
     async def stream_body():
         nonlocal response, chosen_id, chosen_fallback_id, accumulator
         finished = False
+        pool_exhausted = False
         active_response = response
         active_account = chosen_id
         try:
@@ -2674,6 +2678,7 @@ async def proxy_responses(
                             )
                             continue
                     if not recovered:
+                        pool_exhausted = True
                         failure = _terminal_failure_frame(
                             request.state.proxy_event_request_id or "req_unknown",
                             accumulator,
@@ -2697,7 +2702,9 @@ async def proxy_responses(
                     break
         finally:
             accumulator.result()
-            _emit_stream_outcome(request, accumulator, finished, key.user_id, key.id, chosen_id, chosen_fallback_id, response_status)
+            _emit_stream_outcome(
+                request, accumulator, finished, key.user_id, key.id, chosen_id, chosen_fallback_id, response_status, pool_exhausted=pool_exhausted
+            )
             # Persist observed usage before asynchronous transport cleanup.
             try:
                 captured_usage = accumulator.result()

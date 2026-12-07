@@ -14,7 +14,6 @@ logger = get_logger()
 
 FAILED_REQUEST_EVENTS = ("response.failed", "response.interrupted", "request.exhausted")
 REQUEST_OUTCOME_EVENTS = ("response.completed", "response.returned", *FAILED_REQUEST_EVENTS)
-POOL_FAILURE_EVENTS = ("account.busy", "account.capacity", "account.error", "account.rate_limited", "account.transient_error")
 
 
 def record_limit_reset(account_id: uuid.UUID, result: Mapping[str, Any], *, source: str, credit_id: str | None) -> None:

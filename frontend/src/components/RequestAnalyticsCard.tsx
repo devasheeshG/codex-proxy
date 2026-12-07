@@ -104,14 +104,14 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
         if (view === "users")
             return groupRequestUsers(activity.points.map((point) => point.requests_by_user ?? {}));
         if (view === "pooledFailures")
-            return pooledFailureBuckets.map((bucket, index) =>
+            return outcomeBuckets.map((bucket, index) =>
                 Object.fromEntries(
                     Object.entries(bucket)
-                        .filter(
-                            ([key, count]) =>
-                                count > 0 && (outcomeBuckets[index]?.[key]?.total ?? 0) > 0,
-                        )
-                        .map(([key, count]) => [key, count / outcomeBuckets[index][key].total]),
+                        .filter(([, counts]) => counts.total > 0)
+                        .map(([key, counts]) => [
+                            key,
+                            (pooledFailureBuckets[index]?.[key] ?? 0) / counts.total,
+                        ]),
                 ),
             );
         if (view === "failures")
@@ -257,8 +257,8 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
             >
                 {pooledFailureView ? (
                     <p className="text-fog-400 mb-3 text-xs">
-                        Requests with at least one pooled-account failure as a share of finalized
-                        requests in each time bucket.
+                        Share of finalized requests where the pool ran out of eligible routes and
+                        the request went to API fallback or ended in exhaustion.
                     </p>
                 ) : failureView ? (
                     <p className="text-fog-400 mb-3 text-xs">
