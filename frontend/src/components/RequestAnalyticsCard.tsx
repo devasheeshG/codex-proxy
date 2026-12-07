@@ -17,6 +17,7 @@ import {
     groupRequestOutcomes,
     groupRequestUsers,
     OTHERS_ID,
+    orderRequestSeries,
     REQUEST_CHART_X_KEY,
     requestSeriesKey,
     requestChartRow,
@@ -162,24 +163,13 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                       ]),
                   ),
               ].sort();
-        return [...totals.keys()]
-            .sort(
-                (a, b) =>
-                    (userView ? (totals.get(b) ?? 0) - (totals.get(a) ?? 0) : 0) ||
-                    a.localeCompare(b),
-            )
-            .map((key) => ({
-                id: key,
-                key: requestSeriesKey(view, key),
-                label:
-                    key === OTHERS_ID
-                        ? "Others"
-                        : userView
-                          ? (activity.user_names?.[key] ?? key)
-                          : key,
-                color:
-                    key === OTHERS_ID ? "var(--color-fog-400)" : colorFor(colorKeys.indexOf(key)),
-            }));
+        return orderRequestSeries(totals, userView).map((key) => ({
+            id: key,
+            key: requestSeriesKey(view, key),
+            label:
+                key === OTHERS_ID ? "Others" : userView ? (activity.user_names?.[key] ?? key) : key,
+            color: key === OTHERS_ID ? "var(--color-fog-400)" : colorFor(colorKeys.indexOf(key)),
+        }));
     }, [
         activity,
         buckets,
@@ -330,17 +320,10 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                         stroke={AXIS}
                                         tickLine={false}
                                         axisLine={false}
-                                        width={44}
+                                        width={rateView ? 56 : 44}
                                         tick={{ fontSize: 11 }}
-                                        domain={
-                                            pooledFailureView || failureView || fallbackView
-                                                ? [
-                                                      0,
-                                                      (max: number) =>
-                                                          Math.min(1, Math.max(0.01, max * 1.1)),
-                                                  ]
-                                                : [0, "auto"]
-                                        }
+                                        domain={rateView ? [0, 1] : [0, "auto"]}
+                                        ticks={rateView ? [0, 0.25, 0.5, 0.75, 1] : undefined}
                                         allowDecimals={
                                             view === "tps" ||
                                             pooledFailureView ||

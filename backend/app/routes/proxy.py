@@ -589,9 +589,7 @@ def _emit_stream_outcome(request, accumulator, finished, user_id, api_key_id, ac
     event_type = (
         "response.completed" if succeeded else ("response.failed" if terminal or "error" in accumulator.event_types else "response.interrupted")
     )
-    metadata = {"request_outcome": "succeeded" if succeeded else "failed"}
-    if pool_exhausted:
-        metadata["pool_exhausted"] = True
+    metadata = {"request_outcome": "succeeded" if succeeded else "failed", "pool_exhausted": pool_exhausted}
     _emit_event(
         request,
         event_type,

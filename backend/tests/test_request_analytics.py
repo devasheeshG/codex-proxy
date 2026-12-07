@@ -114,7 +114,9 @@ def test_failure_rate_counts_final_event_outcomes_once_and_scopes_to_request_sta
 
     with SessionFactory.begin() as db:
 
-        def event(rid, kind, minute, *, user=primary, model="model-a", status=None, outcome=None, account_id=None):
+        def event(
+            rid, kind, minute, *, user=primary, model="model-a", status=None, outcome=None, account_id=None, fallback_provider_id=None, **metadata
+        ):
             db.add(
                 ProxyEventDb(
                     id=uuid.uuid4(),
@@ -124,7 +126,8 @@ def test_failure_rate_counts_final_event_outcomes_once_and_scopes_to_request_sta
                     created_at=start + timedelta(minutes=minute),
                     status_code=status,
                     account_id=account_id,
-                    metadata_json=json.dumps({"model": model, "request_outcome": outcome}),
+                    fallback_provider_id=fallback_provider_id,
+                    metadata_json=json.dumps({"model": model, "request_outcome": outcome, **metadata}),
                 )
             )
 
@@ -145,6 +148,12 @@ def test_failure_rate_counts_final_event_outcomes_once_and_scopes_to_request_sta
         event("failed-stream", "request.received", 59)
         event("failed-stream", "response.returned", 60, status=200, outcome="pending")
         event("failed-stream", "response.failed", 122, status=200, account_id=pooled_account)
+        event("legacy-exhaustion", "request.received", 58)
+        event("legacy-exhaustion", "account.transient_error", 59, account_id=pooled_account, failure_class="pre_output_provider_failure")
+        event("legacy-exhaustion", "response.failed", 62, status=200, account_id=pooled_account)
+        event("recovered-then-failed", "request.received", 42)
+        event("recovered-then-failed", "account.transient_error", 43, account_id=pooled_account, failure_class="pre_output_provider_failure")
+        event("recovered-then-failed", "response.failed", 45, status=200, account_id=pooled_account, pool_exhausted=False)
         event("http-error", "request.received", 14)
         event("http-error", "response.returned", 15, status=400)
         event("pending", "request.received", 16)
@@ -157,7 +166,7 @@ def test_failure_rate_counts_final_event_outcomes_once_and_scopes_to_request_sta
         event("other-model", "fallback.attempt", 20, user=other, model="model-b")
         event("other-model", "response.interrupted", 21, model="model-b", status=200)
         event("second-user", "request.received", 22, user=other)
-        event("second-user", "response.returned", 23, user=other, status=200)
+        event("second-user", "response.returned", 23, user=other, status=200, fallback_provider_id=uuid.uuid4())
         event("only-fails", "request.received", 24, user=failure_only)
         event("only-fails", "request.exhausted", 25, user=failure_only, status=503)
         # Deleted users can leave historical operational events behind.
@@ -183,7 +192,7 @@ def test_failure_rate_counts_final_event_outcomes_once_and_scopes_to_request_sta
     assert response.status_code == 200, response.text
     activity = response.json()["activity"]
     assert activity["points"][0]["request_outcomes_by_user"] == {
-        str(primary): {"failed": 3, "total": 6},
+        str(primary): {"failed": 5, "total": 8},
         str(other): {"failed": 1, "total": 2},
         str(failure_only): {"failed": 1, "total": 1},
     }
@@ -192,16 +201,16 @@ def test_failure_rate_counts_final_event_outcomes_once_and_scopes_to_request_sta
     assert activity["points"][1]["request_outcomes_by_user"] == {}
     assert activity["points"][0]["fallback_requests_by_user"] == {str(primary): 3, str(other): 1}
     assert activity["points"][0]["pooled_failure_requests_by_user"] == {
-        str(primary): 2,
-        str(other): 1,
+        str(primary): 3,
+        str(other): 2,
         str(failure_only): 1,
     }
     assert activity["points"][1]["pooled_failure_requests_by_user"] == {}
 
     filtered = client.get("/api/v1/stats/activity", headers=admin_headers, params={**params, "user_id": str(primary), "model": "model-a"}).json()
-    assert filtered["points"][0]["request_outcomes_by_user"] == {str(primary): {"failed": 3, "total": 6}}
+    assert filtered["points"][0]["request_outcomes_by_user"] == {str(primary): {"failed": 5, "total": 8}}
     assert filtered["points"][0]["fallback_requests_by_user"] == {str(primary): 3}
-    assert filtered["points"][0]["pooled_failure_requests_by_user"] == {str(primary): 2}
+    assert filtered["points"][0]["pooled_failure_requests_by_user"] == {str(primary): 3}
 
     all_time = client.get("/api/v1/stats/activity", headers=admin_headers, params={"end": params["end"], "user_id": str(failure_only)}).json()
     assert all_time["points"][0]["ts"] == start.isoformat()

@@ -75,6 +75,18 @@ export function groupRequestCountsByTotals(
     });
 }
 
+export function orderRequestSeries(totals: ReadonlyMap<string, number>, userView: boolean) {
+    return [...totals.keys()].sort((a, b) => {
+        if (userView) {
+            const othersLast = Number(a === OTHERS_ID) - Number(b === OTHERS_ID);
+            if (othersLast) return othersLast;
+            const byCount = (totals.get(b) ?? 0) - (totals.get(a) ?? 0);
+            if (byCount) return byCount;
+        }
+        return a.localeCompare(b);
+    });
+}
+
 export const REQUEST_CHART_X_KEY = "timestamp";
 
 /** Recharts interprets dots/brackets as object paths. Encode the identity,

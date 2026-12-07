@@ -5,6 +5,7 @@ import {
     groupRequestOutcomes,
     groupRequestUsers,
     OTHERS_ID,
+    orderRequestSeries,
     REQUEST_CHART_X_KEY,
     requestSeriesKey,
     requestChartRow,
@@ -123,4 +124,24 @@ test("model dots are not object paths; missing TPS stays absent and hidden serie
     assert.equal(row[series[1].key], null);
     assert.equal(requestTooltipEntries(row, series, new Set(), "tps").length, 1);
     assert.deepEqual(requestTooltipEntries(row, series, new Set(["tps:gpt-6.1-sol"]), "tps"), []);
+});
+
+test("Others stays last even when it has the highest user total", () => {
+    const totals = new Map([
+        [OTHERS_ID, 50],
+        ["alex", 2],
+        ["sam", 8],
+        ["jules", 2],
+    ]);
+    assert.deepEqual(orderRequestSeries(totals, true), ["sam", "alex", "jules", OTHERS_ID]);
+    assert.deepEqual(
+        orderRequestSeries(
+            new Map([
+                ["zebra", 10],
+                ["alpha", 2],
+            ]),
+            false,
+        ),
+        ["alpha", "zebra"],
+    );
 });
