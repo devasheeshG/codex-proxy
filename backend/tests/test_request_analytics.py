@@ -164,7 +164,7 @@ def test_failure_rate_counts_final_event_outcomes_once_and_scopes_to_request_sta
         event("outside-window", "response.failed", 1)
         event("other-model", "request.received", 20, user=other, model="model-b")
         event("other-model", "fallback.attempt", 20, user=other, model="model-b")
-        event("other-model", "response.interrupted", 21, model="model-b", status=200)
+        event("other-model", "response.interrupted", 21, user=other, model="model-b", status=200, outcome="failed", fallback_provider_id=uuid.uuid4())
         event("second-user", "request.received", 22, user=other)
         event("second-user", "response.returned", 23, user=other, status=200, fallback_provider_id=uuid.uuid4())
         event("only-fails", "request.received", 24, user=failure_only)
@@ -193,7 +193,7 @@ def test_failure_rate_counts_final_event_outcomes_once_and_scopes_to_request_sta
     activity = response.json()["activity"]
     assert activity["points"][0]["request_outcomes_by_user"] == {
         str(primary): {"failed": 5, "total": 8},
-        str(other): {"failed": 1, "total": 2},
+        str(other): {"failed": 0, "total": 2},
         str(failure_only): {"failed": 1, "total": 1},
     }
     assert activity["user_names"][str(failure_only)] == "failure-only-user"
@@ -202,7 +202,7 @@ def test_failure_rate_counts_final_event_outcomes_once_and_scopes_to_request_sta
     assert activity["points"][0]["fallback_requests_by_user"] == {str(primary): 3, str(other): 1}
     assert activity["points"][0]["pooled_failure_requests_by_user"] == {
         str(primary): 3,
-        str(other): 2,
+        str(other): 1,
         str(failure_only): 1,
     }
     assert activity["points"][1]["pooled_failure_requests_by_user"] == {}

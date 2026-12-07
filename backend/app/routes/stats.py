@@ -107,7 +107,12 @@ def _request_outcome_rows(db: Session, rng: TimeRange, start: datetime, end: dat
         .subquery()
     )
     stored = func.json_extract_path_text(cast(outcome.c.metadata_json, JSON), "request_outcome")
+    interrupted = outcome.c.event_type == "response.interrupted"
+    # A client cancellation or disconnect can interrupt a stream before its
+    # terminal event. The event alone does not establish server failure.
     result = case(
+        # (interrupted, "failed"),  # Counting interruptions as failures is disabled.
+        (interrupted, "interrupted"),
         (outcome.c.event_type == "response.completed", "succeeded"),
         (outcome.c.event_type.in_(FAILED_REQUEST_EVENTS) | (outcome.c.status_code >= 400), "failed"),
         (stored.in_(("failed", "succeeded", "pending")), stored),
@@ -139,7 +144,9 @@ def _request_outcome_rows(db: Session, rng: TimeRange, start: datetime, end: dat
         (exhausted == "true") | (exhausted.is_(None) & outcome.c.account_id.is_not(None) & legacy_pool_recovery)
     )
     pool_succeeded = (result == "succeeded") & outcome.c.account_id.is_not(None)
-    pool_failed = (left_pool | outcome.c.fallback_provider_id.is_not(None) | stream_pool_exhausted) & ~pool_succeeded
+    # Previous pooled classification also counted interruptions after fallback.
+    # pool_failed = (left_pool | outcome.c.fallback_provider_id.is_not(None) | stream_pool_exhausted) & ~pool_succeeded
+    pool_failed = (left_pool | outcome.c.fallback_provider_id.is_not(None) | stream_pool_exhausted) & ~pool_succeeded & ~interrupted
     bucket = func.date_trunc(granularity, starts.c.created_at)
     return db.execute(
         select(
@@ -153,7 +160,7 @@ def _request_outcome_rows(db: Session, rng: TimeRange, start: datetime, end: dat
         .select_from(starts)
         .join(outcome, outcome.c.request_id == starts.c.request_id)
         .join(UserDb, UserDb.id == starts.c.user_id)
-        .where(result.in_(("succeeded", "failed")))
+        .where(result.in_(("succeeded", "failed", "interrupted")))
         .group_by(bucket, starts.c.user_id, UserDb.name)
     ).all()
 
