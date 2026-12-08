@@ -51,6 +51,13 @@ import {
 } from "@/components/Charts";
 import { UsageLimitsCard } from "@/components/UsageLimitsCard";
 import { RequestAnalyticsCard } from "@/components/RequestAnalyticsCard";
+import {
+    DEFAULT_TIME_RANGE,
+    normalizeTimeRangeQuery,
+    readTimeRange,
+    resolveTimeRange,
+    timeRangeQuery,
+} from "@/lib/timeRange";
 import { RangePicker } from "@/components/RangePicker";
 import { UserFilter } from "@/components/UserFilter";
 import { EventTypeFilter } from "@/components/EventTypeFilter";
@@ -68,36 +75,21 @@ function formatUsd0(value: number): string {
     }).format(value);
 }
 
-// Default window: the current local calendar month, applied explicitly so every panel shares it.
-function thisMonth(): TimeRange {
-    const end = new Date();
-    const start = new Date(end.getFullYear(), end.getMonth(), 1);
-    return { start: start.toISOString(), end: end.toISOString(), label: "This month" };
-}
-
 export default function OverviewPage() {
     const router = useRouter();
     const pathname = usePathname();
     const searchParams = useSearchParams();
     const queryString = searchParams.toString();
-    const defaultRange = useMemo(thisMonth, []);
     const query = useMemo(() => {
         const params = new URLSearchParams(queryString);
-        const fallback = defaultRange;
-        const rangeLabel = params.get("range");
         return {
-            range: {
-                start:
-                    params.get("start") || (rangeLabel === "All time" ? undefined : fallback.start),
-                end: params.get("end") || (rangeLabel === "All time" ? fallback.end : undefined),
-                label: rangeLabel || fallback.label,
-            } satisfies TimeRange,
+            range: readTimeRange(params),
             userId: params.get("user") || null,
             model: params.get("model") || "",
         };
-    }, [queryString, defaultRange]);
+    }, [queryString]);
     const [queryHydrated, setQueryHydrated] = useState(false);
-    const [range, setRange] = useState<TimeRange>(thisMonth);
+    const [range, setRange] = useState(DEFAULT_TIME_RANGE);
 
     const [stats, setStats] = useState<OverviewStats | null>(null);
     const [activity, setActivity] = useState<ActivityResponse | null>(null);
@@ -122,13 +114,19 @@ export default function OverviewPage() {
                 if (value === null || value === undefined || value === "") params.delete(key);
                 else params.set(key, value);
             });
+            normalizeTimeRangeQuery(params);
             const nextQueryString = params.toString();
+            if (nextQueryString === queryString) return;
             router.replace(nextQueryString ? `${pathname}?${nextQueryString}` : pathname, {
                 scroll: false,
             });
         },
         [pathname, queryString, router],
     );
+
+    useEffect(() => {
+        updateUrl({});
+    }, [updateUrl]);
 
     useEffect(() => {
         setRange((current) =>
@@ -151,7 +149,7 @@ export default function OverviewPage() {
         setThinkingLevelMix(null);
         const u = uid ?? undefined;
         try {
-            const data = await api.dashboard(r, u, model);
+            const data = await api.dashboard(resolveTimeRange(r), u, model);
             if (requestId !== analyticsRequestId.current) return;
             setStats(data.overview);
             setActivity(data.activity);
@@ -182,7 +180,13 @@ export default function OverviewPage() {
             setUsageLoading(true);
             setUsageError(null);
             try {
-                const nextUsage = await api.usage(PAGE_SIZE, off, r, uid ?? undefined, model);
+                const nextUsage = await api.usage(
+                    PAGE_SIZE,
+                    off,
+                    resolveTimeRange(r),
+                    uid ?? undefined,
+                    model,
+                );
                 if (requestId === usageRequestId.current) setUsage(nextUsage);
             } catch (err) {
                 if (requestId === usageRequestId.current) {
@@ -404,9 +408,7 @@ export default function OverviewPage() {
                             setRange(next);
                             setOffset(0);
                             updateUrl({
-                                start: next.start,
-                                end: next.end,
-                                range: next.label,
+                                ...timeRangeQuery(next),
                                 page: "1",
                             });
                         }}

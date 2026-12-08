@@ -3,7 +3,14 @@ import { useCallback, useEffect, useMemo, useState, useRef, type ReactNode } fro
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
-import { EventGroup, ProxyEvent, TimeRange, UserLookup } from "@/lib/types";
+import { EventGroup, ProxyEvent, UserLookup } from "@/lib/types";
+import {
+    DEFAULT_TIME_RANGE,
+    normalizeTimeRangeQuery,
+    readTimeRange,
+    resolveTimeRange,
+    timeRangeQuery,
+} from "@/lib/timeRange";
 import { RangePicker } from "@/components/RangePicker";
 import { UserFilter } from "@/components/UserFilter";
 import { EventTypeFilter } from "@/components/EventTypeFilter";
@@ -36,14 +43,6 @@ const EVENT_TYPES = [
 ];
 const GROUP_BY_OPTIONS = ["agent_run", "conversation", "session"] as const;
 type GroupBy = "request" | (typeof GROUP_BY_OPTIONS)[number];
-const initialRange = (): TimeRange => {
-    const now = new Date();
-    return {
-        start: new Date(now.getFullYear(), now.getMonth(), 1).toISOString(),
-        end: now.toISOString(),
-        label: "This month",
-    };
-};
 const PAGE_SIZE_OPTIONS = [25, 50, 75, 100] as const;
 const OPERATION_OPTIONS = ["inference", "web_search"] as const;
 type Operation = "" | (typeof OPERATION_OPTIONS)[number];
@@ -153,7 +152,6 @@ export default function EventsPage() {
     const pathname = usePathname();
     const searchParams = useSearchParams();
     const queryString = searchParams.toString();
-    const defaultRange = useMemo(initialRange, []);
     const query = useMemo(() => {
         const params = new URLSearchParams(queryString);
         const pageSizeValue = Number(params.get("pageSize"));
@@ -171,7 +169,6 @@ export default function EventsPage() {
             ? (rawGroupBy as GroupBy)
             : "request";
         const rawOperation = params.get("operation");
-        const rangeLabel = params.get("range");
         return {
             pageSize,
             offset: (page - 1) * pageSize,
@@ -184,17 +181,10 @@ export default function EventsPage() {
             eventType: params.get("event") ?? "",
             model: params.get("model") ?? "",
             userId: params.get("user") || null,
-            range: {
-                start:
-                    params.get("start") ||
-                    (rangeLabel === "All time" ? undefined : defaultRange.start),
-                end:
-                    params.get("end") || (rangeLabel === "All time" ? defaultRange.end : undefined),
-                label: rangeLabel || defaultRange.label,
-            } satisfies TimeRange,
+            range: readTimeRange(params),
         };
-    }, [queryString, defaultRange]);
-    const [range, setRange] = useState<TimeRange>(initialRange);
+    }, [queryString]);
+    const [range, setRange] = useState(DEFAULT_TIME_RANGE);
     const [users, setUsers] = useState<UserLookup[]>([]);
     const [models, setModels] = useState<string[]>([]);
     const [userId, setUserId] = useState<string | null>(null);
@@ -219,27 +209,33 @@ export default function EventsPage() {
     const [captureEventId, setCaptureEventId] = useState<string | null>(null);
     const [captureSide, setCaptureSide] = useState<"request" | "response">("response");
     const eventRequestId = useRef(0);
+    const rangeSnapshot = useRef<{ selection: typeof range; bounds: typeof range } | null>(null);
+    const eventRange = useCallback(
+        (refresh = false) => {
+            if (refresh || rangeSnapshot.current?.selection !== range) {
+                rangeSnapshot.current = { selection: range, bounds: resolveTimeRange(range) };
+            }
+            return rangeSnapshot.current.bounds;
+        },
+        [range],
+    );
     const load = useCallback(
-        (
-            pageOffset = offset,
-            selectedEventType = eventType,
-            selectedModel = model,
-            selectedOperation = operation,
-        ) => {
+        (pageOffset: number, refreshRange = false) => {
             const requestId = ++eventRequestId.current;
             setLoading(true);
             setError(null);
+            const { start, end } = eventRange(refreshRange);
             return api
                 .events(
                     pageSize,
                     pageOffset,
-                    selectedEventType || undefined,
+                    eventType || undefined,
                     userId || undefined,
-                    range.start,
-                    range.end,
+                    start,
+                    end,
                     undefined,
-                    selectedModel || undefined,
-                    selectedOperation || undefined,
+                    model || undefined,
+                    operation || undefined,
                     groupBy,
                 )
                 .then((page) => {
@@ -258,7 +254,7 @@ export default function EventsPage() {
                     if (requestId === eventRequestId.current) setLoading(false);
                 });
         },
-        [eventType, groupBy, model, offset, operation, pageSize, range.end, range.start, userId],
+        [eventRange, eventType, groupBy, model, operation, pageSize, userId],
     );
     const toggleRequest = async (requestId: string) => {
         if (expandedRequests.has(requestId)) {
@@ -311,17 +307,23 @@ export default function EventsPage() {
                 if (value === null || value === undefined || value === "") params.delete(key);
                 else params.set(key, value);
             });
+            normalizeTimeRangeQuery(params);
             const nextQueryString = params.toString();
+            if (nextQueryString === queryString) return;
             router.replace(nextQueryString ? `${pathname}?${nextQueryString}` : pathname, {
                 scroll: false,
             });
         },
         [pathname, queryString, router],
     );
+
+    useEffect(() => {
+        updateUrl({});
+    }, [updateUrl]);
     const refreshEvents = useCallback(async () => {
         setRefreshing(true);
         try {
-            await load(0);
+            await load(0, true);
             setOffset(0);
             updateUrl({ page: "1" });
         } finally {
@@ -331,7 +333,7 @@ export default function EventsPage() {
     useEffect(() => {
         if (!queryHydrated) return;
         let cancelled = false;
-        api.analyticsLookups(range, userId || undefined)
+        api.analyticsLookups(eventRange(), userId || undefined)
             .then((data) => {
                 if (!cancelled) {
                     setUsers(data.users);
@@ -342,7 +344,7 @@ export default function EventsPage() {
         return () => {
             cancelled = true;
         };
-    }, [queryHydrated, range, userId]);
+    }, [eventRange, queryHydrated, userId]);
     useEffect(() => {
         setRange((current) =>
             current.start === query.range.start &&
@@ -450,9 +452,7 @@ export default function EventsPage() {
                             setRange(next);
                             setOffset(0);
                             updateUrl({
-                                start: next.start,
-                                end: next.end,
-                                range: next.label,
+                                ...timeRangeQuery(next),
                                 page: "1",
                             });
                         }}
@@ -534,9 +534,7 @@ export default function EventsPage() {
                             model,
                             operation,
                             user: userId,
-                            start: range.start,
-                            end: range.end,
-                            range: range.label,
+                            ...timeRangeQuery(range),
                             page: "1",
                             pageSize: String(pageSize),
                         });

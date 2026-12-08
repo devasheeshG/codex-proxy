@@ -2,29 +2,12 @@
 
 // ---------------------------------------------------------------------------
 // Date-range picker: a two-month calendar with a quick-preset rail and From/To
-// time selectors. Presets apply immediately; selecting two days (plus tweaking
-// the times) commits a custom range. Bounds are emitted as ISO 8601 UTC.
+// time selectors. Presets emit a label. Custom ranges emit ISO 8601 UTC bounds.
 // ---------------------------------------------------------------------------
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { TIME_RANGE_PRESETS, resolveTimeRange } from "@/lib/timeRange";
 import { TimeRange } from "@/lib/types";
-
-type Preset = {
-    label: string;
-    minutes?: number;
-    kind?: "month" | "all";
-};
-
-const PRESETS: Preset[] = [
-    { label: "Last hour", minutes: 60 },
-    { label: "Last 6 hours", minutes: 360 },
-    { label: "Last 24 hours", minutes: 1440 },
-    { label: "Last 7 days", minutes: 10080 },
-    { label: "This month", kind: "month" },
-    { label: "Last 30 days", minutes: 43200 },
-    { label: "Last 90 days", minutes: 129600 },
-    { label: "All time", kind: "all" },
-];
 
 const DOW = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 const MONTHS = [
@@ -85,13 +68,14 @@ export function RangePicker({
     // Seed the draft from the committed value each time the popover opens.
     useEffect(() => {
         if (!open) return;
-        const s = value.start ? new Date(value.start) : new Date(Date.now() - 43200 * 60000);
-        const e = value.end ? new Date(value.end) : new Date();
+        const { start: from, end: to } = resolveTimeRange(value);
+        const s = from ? new Date(from) : new Date(Date.now() - 43200 * 60000);
+        const e = to ? new Date(to) : new Date();
         setStart(s);
         setEnd(e);
         setStage(0);
         setView(new Date(s.getFullYear(), s.getMonth(), 1));
-    }, [open, value.start, value.end]);
+    }, [open, value]);
 
     // Close on outside click / Escape.
     useEffect(() => {
@@ -108,17 +92,8 @@ export function RangePicker({
         };
     }, [open]);
 
-    function applyPreset(p: Preset) {
-        const now = new Date();
-        if (p.kind === "all") {
-            onChange({ end: now.toISOString(), label: p.label });
-        } else {
-            const from =
-                p.kind === "month"
-                    ? new Date(now.getFullYear(), now.getMonth(), 1)
-                    : new Date(now.getTime() - (p.minutes ?? 0) * 60000);
-            onChange({ start: from.toISOString(), end: now.toISOString(), label: p.label });
-        }
+    function applyPreset(label: string) {
+        onChange({ label });
         setOpen(false);
     }
 
@@ -248,13 +223,13 @@ export function RangePicker({
                     </div>
 
                     <div className="border-ink-700 grid grid-cols-2 gap-0.5 border-t p-3 md:flex md:min-w-[150px] md:flex-col md:border-t-0 md:border-l">
-                        {PRESETS.map((p) => {
+                        {TIME_RANGE_PRESETS.map((p) => {
                             const active = value.label === p.label;
                             return (
                                 <button
                                     key={p.label}
                                     type="button"
-                                    onClick={() => applyPreset(p)}
+                                    onClick={() => applyPreset(p.label)}
                                     aria-pressed={active}
                                     className={`rounded-lg px-3 py-2 text-left text-sm whitespace-nowrap ${
                                         active
