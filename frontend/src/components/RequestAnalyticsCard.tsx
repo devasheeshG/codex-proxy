@@ -19,6 +19,7 @@ import {
     OTHERS_ID,
     orderRequestSeries,
     REQUEST_CHART_X_KEY,
+    requestRateBuckets,
     requestSeriesKey,
     requestChartRow,
     requestTooltipEntries,
@@ -105,16 +106,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
         if (view === "users")
             return groupRequestUsers(activity.points.map((point) => point.requests_by_user ?? {}));
         if (view === "pooledFailures")
-            return outcomeBuckets.map((bucket, index) =>
-                Object.fromEntries(
-                    Object.entries(bucket)
-                        .filter(([, counts]) => counts.total > 0)
-                        .map(([key, counts]) => [
-                            key,
-                            (pooledFailureBuckets[index]?.[key] ?? 0) / counts.total,
-                        ]),
-                ),
-            );
+            return requestRateBuckets(pooledFailureBuckets, outcomeBuckets);
         if (view === "failures")
             return outcomeBuckets.map((bucket) =>
                 Object.fromEntries(
@@ -123,17 +115,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                         .map(([key, counts]) => [key, counts.failed / counts.total]),
                 ),
             );
-        if (view === "fallbacks")
-            return fallbackBuckets.map((bucket, index) =>
-                Object.fromEntries(
-                    Object.entries(bucket)
-                        .filter(
-                            ([key, count]) =>
-                                count > 0 && (outcomeBuckets[index]?.[key]?.total ?? 0) > 0,
-                        )
-                        .map(([key, count]) => [key, count / outcomeBuckets[index][key].total]),
-                ),
-            );
+        if (view === "fallbacks") return requestRateBuckets(fallbackBuckets, outcomeBuckets);
         return activity.points.map((point) =>
             view === "tps" ? point.model_tps : point.requests_by_model,
         );
@@ -245,16 +227,6 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                 aria-labelledby={`${id}-${view}`}
                 className="border-ink-700 min-w-0 border-t px-3 py-5 sm:px-5"
             >
-                {pooledFailureView ? (
-                    <p className="text-fog-400 mb-3 text-xs">
-                        Share of finalized requests where the pool ran out of eligible routes and
-                        the request went to API fallback or ended in exhaustion.
-                    </p>
-                ) : failureView ? (
-                    <p className="text-fog-400 mb-3 text-xs">
-                        Failed requests as a share of finalized requests in each time bucket.
-                    </p>
-                ) : null}
                 {series.length ? (
                     <>
                         <div
@@ -441,11 +413,9 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                     <div className="text-fog-400 flex h-[280px] items-center justify-center text-sm">
                         {view === "tps"
                             ? "No TPS measurements in this range."
-                            : pooledFailureView || failureView
+                            : rateView
                               ? "No finalized requests in this range."
-                              : fallbackView
-                                ? "No fallback requests in this range."
-                                : "No requests in this range."}
+                              : "No requests in this range."}
                     </div>
                 )}
             </div>

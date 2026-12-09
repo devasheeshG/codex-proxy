@@ -7,6 +7,7 @@ import {
     OTHERS_ID,
     orderRequestSeries,
     REQUEST_CHART_X_KEY,
+    requestRateBuckets,
     requestSeriesKey,
     requestChartRow,
     requestTooltipEntries,
@@ -92,6 +93,25 @@ test("fallback grouping uses the same finalized request volume as failures", () 
 
 const definitions = (ids, view = "users") =>
     ids.map((id) => ({ id, key: requestSeriesKey(view, id), label: id, color: id + "-color" }));
+
+test("fallback rates plot zero for finalized requests and leave gaps for empty buckets", () => {
+    const outcomes = groupRequestOutcomes([
+        { major: { failed: 0, total: 90 }, minor: { failed: 0, total: 1 } },
+        { major: { failed: 0, total: 10 } },
+        {},
+    ]);
+    assert.deepEqual(requestRateBuckets([{}, {}, {}], outcomes), [
+        { major: 0, [OTHERS_ID]: 0 },
+        { major: 0 },
+        {},
+    ]);
+    const rates = requestRateBuckets([{}, { major: 2 }, { major: 1 }], outcomes);
+    assert.deepEqual(rates, [{ major: 0, [OTHERS_ID]: 0 }, { major: 0.2 }, {}]);
+    const series = definitions(["major"], "fallbacks");
+    const row = requestChartRow("2026-11-01T08:00:00Z", rates[0], series, null);
+    assert.equal(requestTooltipEntries(row, series, new Set(), "fallbacks")[0].value, 0);
+});
+
 test("series keep the same data key when user rankings change", () => {
     const before = definitions(["devasheesh", "osama", "sanket"]);
     const after = definitions(["sanket", "devasheesh", "osama"]);

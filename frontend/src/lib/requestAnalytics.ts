@@ -75,6 +75,19 @@ export function groupRequestCountsByTotals(
     });
 }
 
+export function requestRateBuckets(
+    countBuckets: Record<string, number>[],
+    outcomeBuckets: Record<string, RequestOutcomeCounts>[],
+) {
+    return outcomeBuckets.map((bucket, index) =>
+        Object.fromEntries(
+            Object.entries(bucket)
+                .filter(([, counts]) => counts.total > 0)
+                .map(([key, counts]) => [key, (countBuckets[index]?.[key] ?? 0) / counts.total]),
+        ),
+    );
+}
+
 export function orderRequestSeries(totals: ReadonlyMap<string, number>, userView: boolean) {
     return [...totals.keys()].sort((a, b) => {
         if (userView) {
