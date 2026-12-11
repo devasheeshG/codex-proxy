@@ -454,7 +454,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                             name={s.label}
                                             stroke={s.color}
                                             strokeWidth={2.4}
-                                            type={userTpsView || ttftView ? "linear" : "monotone"}
+                                            type="monotone"
                                             dot={{ r: 2, strokeWidth: 0, fill: s.color }}
                                             activeDot={{ r: 5, fill: s.color }}
                                             hide={effectiveHidden.has(`${view}:${s.id}`)}
