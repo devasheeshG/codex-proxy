@@ -40,7 +40,7 @@ type View =
 const VIEWS: { value: View; label: string }[] = [
     { value: "tps", label: "TPS" },
     { value: "userTps", label: "TPS by user" },
-    { value: "ttft", label: "Time to First Token by User" },
+    { value: "ttft", label: "Time to first token by user" },
     { value: "models", label: "Requests by model" },
     { value: "users", label: "Requests by user" },
     { value: "pooledFailures", label: "Pooled account failure rate by user" },
