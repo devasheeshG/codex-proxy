@@ -40,7 +40,7 @@ type View =
 const VIEWS: { value: View; label: string }[] = [
     { value: "tps", label: "TPS" },
     { value: "userTps", label: "TPS by user" },
-    { value: "ttft", label: "Time to first token" },
+    { value: "ttft", label: "Time to First Token by User" },
     { value: "models", label: "Requests by model" },
     { value: "users", label: "Requests by user" },
     { value: "pooledFailures", label: "Pooled account failure rate by user" },
@@ -279,11 +279,6 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                             onChange={setTpsModel}
                         />
                     </div>
-                ) : null}
-                {ttftView && series.length ? (
-                    <p className="text-fog-400 mb-3 text-xs">
-                        Median from stream start to first text
-                    </p>
                 ) : null}
                 {series.length ? (
                     <>
