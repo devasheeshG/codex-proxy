@@ -185,7 +185,7 @@ def test_late_failure_keeps_reported_tokens_cost_and_tps(client, admin_headers, 
         row = db.query(UsageRecordDb).one()
         assert (row.input_tokens, row.output_tokens) == (120, 30)
         assert row.billed_cost_usd > 0 and row.tokens_per_second > 0
-        assert 0 < row.first_token_ms <= row.duration_ms
+        assert 0 <= row.stream_first_token_ms <= row.duration_ms
         rid = row.request_id
     events = client.get("/api/v1/events", params={"request_id": rid}, headers=admin_headers).json()["events"]
     assert events
@@ -244,7 +244,7 @@ def test_delayed_pre_output_failure_retries_next_account(monkeypatch, client, se
     assert "Selected model is at capacity" not in response.text
     with SessionFactory() as db:
         row = db.query(UsageRecordDb).one()
-        assert 50 <= row.first_token_ms <= row.duration_ms
+        assert 0 <= row.stream_first_token_ms <= row.duration_ms
 
 
 def test_completed_event_outcome_does_not_require_redundant_status(monkeypatch):
@@ -278,3 +278,43 @@ def test_proxy_synthesizes_parseable_terminal_failure_with_response_id():
     assert b"event: response.failed" in raw
     assert b'"id":"resp_original"' in raw
     assert b'"status":"failed"' in raw
+
+
+def test_first_token_timing_excludes_stream_setup_and_completion(client, make_user, seed_account, monkeypatch):
+    import respx
+
+    from app.utils.postgres import UsageRecordDb
+    from app.utils.postgres.base import SessionFactory
+
+    class DelayedText(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield frame("response.created", response={"id": "resp_timing"})
+            await asyncio.sleep(0.06)
+            yield frame("response.output_text.delta", delta="Hello")
+            await asyncio.sleep(0.06)
+            yield frame(
+                "response.completed",
+                response={"id": "resp_timing", "status": "completed", "usage": {"input_tokens": 1, "output_tokens": 1}},
+            )
+
+    async def open_stream(_request):
+        await asyncio.sleep(0.08)
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=DelayedText())
+
+    monkeypatch.setattr(proxy, "_SSE_PREFETCH_SECONDS", 0.01)
+    seed_account("stream-timing")
+    secret = make_user("timing-user")
+    with respx.mock:
+        respx.post("https://chatgpt.com/backend-api/codex/responses").mock(side_effect=open_stream)
+        response = client.post(
+            "/api/v1/responses",
+            headers={"Authorization": f"Bearer {secret}"},
+            json={"model": "gpt-6.1-sol", "input": "test", "stream": True},
+        )
+    assert response.status_code == 200
+    assert "response.completed" in response.text
+    with SessionFactory() as db:
+        row = db.query(UsageRecordDb).one()
+        assert row.first_token_ms is None
+        assert row.stream_first_token_ms is not None and row.stream_first_token_ms >= 30
+        assert row.duration_ms - row.stream_first_token_ms >= 130

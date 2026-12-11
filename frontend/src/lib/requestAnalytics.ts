@@ -1,6 +1,22 @@
-import type { RequestOutcomeCounts } from "./types";
+import type { ActivityPoint, RequestOutcomeCounts } from "./types";
 
 export const OTHERS_ID = "__others__";
+
+export function rankedTpsModels(
+    points: readonly Pick<ActivityPoint, "model_tps_by_user" | "requests_by_model">[],
+): string[] {
+    const measured = new Set<string>();
+    const counts = new Map<string, number>();
+    for (const point of points) {
+        for (const model of Object.keys(point.model_tps_by_user ?? {})) measured.add(model);
+        for (const [model, count] of Object.entries(point.requests_by_model ?? {})) {
+            counts.set(model, (counts.get(model) ?? 0) + count);
+        }
+    }
+    return [...measured].sort(
+        (a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || a.localeCompare(b),
+    );
+}
 
 /** Group by request volume over the full selected range, before bucketing. */
 function groupUserBuckets<T>(

@@ -13,7 +13,7 @@ def test_request_history_counts_percentiles_filters_and_bundle(client, admin_hea
     ids = [uuid.UUID(u["id"]) for u in users]
     with SessionFactory() as db:
 
-        def add(uid, model, hour, size, *, tps=None, first_token_ms=None, reported=True):
+        def add(uid, model, hour, size, *, tps=None, stream_first_token_ms=None, reported=True):
             row = dict(
                 id=uuid.uuid4(),
                 user_id=uid,
@@ -21,19 +21,20 @@ def test_request_history_counts_percentiles_filters_and_bundle(client, admin_hea
                 input_tokens=size,
                 output_tokens=size * 2,
                 tokens_per_second=tps,
-                first_token_ms=first_token_ms,
+                first_token_ms=9999,  # Legacy arrival-based measurements are excluded.
+                stream_first_token_ms=stream_first_token_ms,
                 created_at=datetime(2026, 10, 1, hour, tzinfo=timezone.utc),
             )
             if hasattr(UsageRecordDb, "cache_creation_input_tokens"):
                 row.update(cache_creation_input_tokens=0, cache_read_input_tokens=0, usage_reported=reported)
             db.add(UsageRecordDb(**row))
 
-        add(ids[0], "model-a", 1, 10, tps=10, first_token_ms=100)
-        add(ids[0], "model-a", 1, 100, tps=30, first_token_ms=500)
+        add(ids[0], "model-a", 1, 10, tps=10, stream_first_token_ms=100)
+        add(ids[0], "model-a", 1, 100, tps=30, stream_first_token_ms=500)
         add(ids[0], "model-a", 1, 1000, tps=20)
         add(ids[0], "model-a", 1, 0)
-        add(ids[0], "model-b", 1, 50, tps=80, first_token_ms=900)
-        add(ids[1], "model-a", 1, 9999, tps=60, first_token_ms=200)
+        add(ids[0], "model-b", 1, 50, tps=80, stream_first_token_ms=900)
+        add(ids[1], "model-a", 1, 9999, tps=60, stream_first_token_ms=200)
         add(ids[0], "inactive-model", 5, 500)
         db.commit()
     params = {"start": "2026-10-01T00:00:00Z", "end": "2026-10-01T04:00:00Z", "user_id": str(ids[0]), "model": "model-a"}

@@ -628,7 +628,7 @@ def _record_usage_safe(
     codex_run_context: Optional[Mapping[str, str]] = None,
     duration_ms: Optional[float] = None,
     *,
-    first_token_ms: Optional[float] = None,
+    stream_first_token_ms: Optional[float] = None,
 ) -> None:
     try:
         with get_db_cm() as db:
@@ -646,7 +646,7 @@ def _record_usage_safe(
                 (codex_run_context or {}).get("codex_turn_id"),
                 (codex_run_context or {}).get("codex_root_turn_id"),
                 duration_ms,
-                first_token_ms=first_token_ms,
+                stream_first_token_ms=stream_first_token_ms,
             )
     except Exception:  # noqa: BLE001
         logger.exception("Failed to record proxied token usage")
@@ -2439,18 +2439,19 @@ async def proxy_responses(
         )
 
     if is_chat_completion and client_requested_stream and response_status < 400 and chat_metadata is not None:
-        accumulator = usage.StreamUsageAccumulator(
-            fallback_model=request_model,
-            reasoning_level=request_reasoning,
-            request_mode=request_mode,
-            started_at=request.state.proxy_started_at,
-        )
         translator = chat_completions.ChatCompletionStreamTranslator(
             requested_model if isinstance(requested_model, str) else request_model,
             chat_metadata,
         )
 
         async def chat_stream_body():
+            stream_started_at = time.perf_counter()
+            accumulator = usage.StreamUsageAccumulator(
+                fallback_model=request_model,
+                reasoning_level=request_reasoning,
+                request_mode=request_mode,
+                started_at=stream_started_at,
+            )
             finished = False
             try:
                 async for chunk in _iter_sanitized_sse(response):
@@ -2477,7 +2478,7 @@ async def proxy_responses(
                         chosen_fallback_id,
                         run_context,
                         _request_duration_ms(request),
-                        first_token_ms=accumulator.first_token_ms,
+                        stream_first_token_ms=accumulator.first_token_ms,
                     )
                     _archive_usage(request, captured)
                 except Exception:  # noqa: BLE001
@@ -2546,15 +2547,15 @@ async def proxy_responses(
             background=background_tasks,
         )
 
-    accumulator = usage.StreamUsageAccumulator(
-        fallback_model=request_model,
-        reasoning_level=request_reasoning,
-        request_mode=request_mode,
-        started_at=request.state.proxy_started_at,
-    )
-
     async def stream_body():
-        nonlocal response, chosen_id, chosen_fallback_id, accumulator
+        nonlocal response, chosen_id, chosen_fallback_id
+        stream_started_at = time.perf_counter()
+        accumulator = usage.StreamUsageAccumulator(
+            fallback_model=request_model,
+            reasoning_level=request_reasoning,
+            request_mode=request_mode,
+            started_at=stream_started_at,
+        )
         finished = False
         pool_exhausted = False
         active_response = response
@@ -2662,7 +2663,7 @@ async def proxy_responses(
                                 fallback_model=request_model,
                                 reasoning_level=request_reasoning,
                                 request_mode=request_mode,
-                                started_at=request.state.proxy_started_at,
+                                started_at=stream_started_at,
                             )
                             _set_archive_metadata(request, account_id=chosen_id, fallback_provider_id=chosen_fallback_id)
                             recovered = True
@@ -2731,7 +2732,7 @@ async def proxy_responses(
                     chosen_fallback_id,
                     run_context,
                     _request_duration_ms(request),
-                    first_token_ms=accumulator.first_token_ms,
+                    stream_first_token_ms=accumulator.first_token_ms,
                 )
                 _archive_usage(request, captured_usage)
             except Exception:  # noqa: BLE001

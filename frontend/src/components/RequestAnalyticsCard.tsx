@@ -19,12 +19,14 @@ import {
     OTHERS_ID,
     orderRequestSeries,
     REQUEST_CHART_X_KEY,
+    rankedTpsModels,
     requestRateBuckets,
     requestSeriesKey,
     requestChartRow,
     requestTooltipEntries,
 } from "@/lib/requestAnalytics";
 import { STACK_COLORS } from "@/components/Charts";
+import { SelectMenu } from "@/components/ui";
 
 type View =
     | "tps"
@@ -87,15 +89,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
     const userTpsView = view === "userTps";
     const ttftView = view === "ttft";
     const tpsView = view === "tps" || userTpsView;
-    const tpsModels = useMemo(
-        () =>
-            [
-                ...new Set(
-                    activity.points.flatMap((point) => Object.keys(point.model_tps_by_user ?? {})),
-                ),
-            ].sort(),
-        [activity],
-    );
+    const tpsModels = useMemo(() => rankedTpsModels(activity.points), [activity.points]);
     const selectedTpsModel = tpsModels.includes(tpsModel) ? tpsModel : (tpsModels[0] ?? "");
     const userView =
         userTpsView ||
@@ -223,7 +217,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
     return (
         <section
             aria-label="Request analytics"
-            className="border-ink-700 bg-ink-850 min-w-0 overflow-hidden rounded-xl border shadow-[var(--shadow-card)]"
+            className="border-ink-700 bg-ink-850 min-w-0 rounded-xl border shadow-[var(--shadow-card)]"
         >
             <div className="flex flex-col gap-4 p-4 sm:p-5 xl:flex-row xl:items-center xl:justify-between">
                 <div className="min-w-0">
@@ -275,23 +269,21 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                 className="border-ink-700 min-w-0 border-t px-3 py-5 sm:px-5"
             >
                 {userTpsView && tpsModels.length ? (
-                    <label className="mb-4 flex max-w-full flex-wrap items-center gap-2 sm:gap-3">
+                    <div className="mb-4 flex min-w-0 items-center gap-2 sm:gap-3">
                         <span className="text-fog-300 text-xs font-medium">Model</span>
-                        <select
+                        <SelectMenu
+                            ariaLabel="Model for TPS by user"
+                            className="min-w-0 flex-1 sm:max-w-64"
                             value={selectedTpsModel}
-                            onChange={(event) => setTpsModel(event.target.value)}
-                            className="border-ink-600 bg-ink-900 text-fog-100 focus-visible:outline-brand-400 min-h-9 max-w-full min-w-0 flex-1 rounded-md border px-2.5 text-sm focus-visible:outline-2 sm:flex-none"
-                        >
-                            {tpsModels.map((model) => (
-                                <option key={model} value={model}>
-                                    {model}
-                                </option>
-                            ))}
-                        </select>
-                    </label>
+                            options={tpsModels.map((model) => ({ value: model, label: model }))}
+                            onChange={setTpsModel}
+                        />
+                    </div>
                 ) : null}
                 {ttftView && series.length ? (
-                    <p className="text-fog-400 mb-3 text-xs">Median time to first text</p>
+                    <p className="text-fog-400 mb-3 text-xs">
+                        Median from stream start to first text
+                    </p>
                 ) : null}
                 {series.length ? (
                     <>

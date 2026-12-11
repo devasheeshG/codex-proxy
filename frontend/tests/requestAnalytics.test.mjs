@@ -7,6 +7,7 @@ import {
     OTHERS_ID,
     orderRequestSeries,
     REQUEST_CHART_X_KEY,
+    rankedTpsModels,
     requestRateBuckets,
     requestSeriesKey,
     requestChartRow,
@@ -164,4 +165,19 @@ test("Others stays last even when it has the highest user total", () => {
         ),
         ["alpha", "zebra"],
     );
+});
+
+test("TPS model options default to the most requested measured model across the range", () => {
+    const points = [
+        {
+            requests_by_model: { alpha: 40, zeta: 30, unmeasured: 200 },
+            model_tps_by_user: { alpha: { one: 80 }, zeta: { one: 10 } },
+        },
+        {
+            requests_by_model: { zeta: 20 },
+            model_tps_by_user: { zeta: { two: 20 }, beta: { two: 30 } },
+        },
+    ];
+    assert.deepEqual(rankedTpsModels(points), ["zeta", "alpha", "beta"]);
+    assert.deepEqual(rankedTpsModels([{ requests_by_model: { alpha: 10 } }]), []);
 });

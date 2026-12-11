@@ -288,6 +288,8 @@ def sync_canonical_schema() -> None:
             connection.execute(text("ALTER TABLE usage_records ADD COLUMN duration_ms DOUBLE PRECISION"))
         if "first_token_ms" not in usage_columns:
             connection.execute(text("ALTER TABLE usage_records ADD COLUMN IF NOT EXISTS first_token_ms DOUBLE PRECISION"))
+        if "stream_first_token_ms" not in usage_columns:
+            connection.execute(text("ALTER TABLE usage_records ADD COLUMN IF NOT EXISTS stream_first_token_ms DOUBLE PRECISION"))
         if "tokens_per_second" not in usage_columns:
             connection.execute(text("ALTER TABLE usage_records ADD COLUMN tokens_per_second DOUBLE PRECISION"))
         connection.execute(text("CREATE INDEX IF NOT EXISTS ix_usage_records_fallback_provider_id ON usage_records (fallback_provider_id)"))

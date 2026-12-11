@@ -388,7 +388,7 @@ def test_chat_completions_endpoint_translates_streaming_tool_calls_and_usage(
     assert record["output_tokens"] == 8
 
     with SessionFactory() as db:
-        assert db.query(UsageRecordDb).one().first_token_ms is None
+        assert db.query(UsageRecordDb).one().stream_first_token_ms is None
 
 
 @respx.mock

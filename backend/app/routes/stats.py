@@ -439,7 +439,7 @@ def activity(
             UsageRecordDb.user_id,
             UserDb.name,
             func.count(UsageRecordDb.id).label("requests"),
-            func.percentile_cont(0.5).within_group(UsageRecordDb.first_token_ms).label("median_first_token_ms"),
+            func.percentile_cont(0.5).within_group(UsageRecordDb.stream_first_token_ms).label("median_first_token_ms"),
         )
         .join(UserDb, UsageRecordDb.user_id == UserDb.id)
         .filter(*scope)
