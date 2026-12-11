@@ -168,6 +168,8 @@ export interface ActivityPoint {
     input_distribution: TokenDistributionPoint | null;
     output_distribution: TokenDistributionPoint | null;
     model_tps: Record<string, number>;
+    model_tps_by_user?: Record<string, Record<string, number>>;
+    median_first_token_ms_by_user?: Record<string, number>;
     ts: string; // ISO 8601 UTC bucket start
     requests: number;
     tokens: number;

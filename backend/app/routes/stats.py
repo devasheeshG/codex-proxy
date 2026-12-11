@@ -434,10 +434,28 @@ def activity(
         .all()
     )
     user_rows = (
-        db.query(bucket_col.label("bucket"), UsageRecordDb.user_id, UserDb.name, func.count(UsageRecordDb.id).label("requests"))
+        db.query(
+            bucket_col.label("bucket"),
+            UsageRecordDb.user_id,
+            UserDb.name,
+            func.count(UsageRecordDb.id).label("requests"),
+            func.percentile_cont(0.5).within_group(UsageRecordDb.first_token_ms).label("median_first_token_ms"),
+        )
         .join(UserDb, UsageRecordDb.user_id == UserDb.id)
         .filter(*scope)
         .group_by(bucket_col, UsageRecordDb.user_id, UserDb.name)
+        .all()
+    )
+    user_model_tps_rows = (
+        db.query(
+            bucket_col.label("bucket"),
+            UsageRecordDb.model,
+            UsageRecordDb.user_id,
+            func.avg(UsageRecordDb.tokens_per_second).label("average_tps"),
+        )
+        .join(UserDb, UsageRecordDb.user_id == UserDb.id)
+        .filter(*scope, UsageRecordDb.tokens_per_second > 0)
+        .group_by(bucket_col, UsageRecordDb.model, UsageRecordDb.user_id)
         .all()
     )
 
@@ -450,11 +468,17 @@ def activity(
         model_counts.setdefault(key(row.bucket), {})[row.model] = int(row.requests)
         if row.average_tps is not None:
             tps_by_bucket.setdefault(key(row.bucket), {})[row.model] = round(float(row.average_tps), 2)
-    user_counts, user_names = {}, {}
+    user_counts, user_names, user_first_token = {}, {}, {}
     for row in user_rows:
         uid = str(row.user_id)
-        user_counts.setdefault(key(row.bucket), {})[uid] = int(row.requests)
+        bucket_key = key(row.bucket)
+        user_counts.setdefault(bucket_key, {})[uid] = int(row.requests)
+        if row.median_first_token_ms is not None:
+            user_first_token.setdefault(bucket_key, {})[uid] = round(float(row.median_first_token_ms), 3)
         user_names[uid] = row.name
+    user_model_tps = {}
+    for row in user_model_tps_rows:
+        user_model_tps.setdefault(key(row.bucket), {}).setdefault(row.model, {})[str(row.user_id)] = round(float(row.average_tps), 2)
 
     request_outcomes, pooled_failure_counts = {}, {}
     for row in _request_outcome_rows(db, rng, start, end, granularity):
@@ -486,6 +510,8 @@ def activity(
                 requests=int(row.requests) if row is not None else 0,
                 tokens=int(row.tokens or 0) if row is not None else 0,
                 model_tps=tps_by_bucket.get(bucket_key, {}),
+                model_tps_by_user=user_model_tps.get(bucket_key, {}),
+                median_first_token_ms_by_user=user_first_token.get(bucket_key, {}),
                 requests_by_model=model_counts.get(bucket_key, {}),
                 requests_by_user=user_counts.get(bucket_key, {}),
                 request_outcomes_by_user=request_outcomes.get(bucket_key, {}),

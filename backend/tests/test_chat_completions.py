@@ -338,6 +338,9 @@ def test_chat_completions_endpoint_translates_streaming_tool_calls_and_usage(
     seed_account,
     make_user,
 ):
+    from app.utils.postgres import UsageRecordDb
+    from app.utils.postgres.base import SessionFactory
+
     seed_account("chat-stream")
     key = make_user("chat-stream-user")
     terminal = {
@@ -383,6 +386,9 @@ def test_chat_completions_endpoint_translates_streaming_tool_calls_and_usage(
     record = client.get("/api/v1/stats/usage", headers=admin_headers).json()["items"][0]
     assert record["input_tokens"] == 20
     assert record["output_tokens"] == 8
+
+    with SessionFactory() as db:
+        assert db.query(UsageRecordDb).one().first_token_ms is None
 
 
 @respx.mock

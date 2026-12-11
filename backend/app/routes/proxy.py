@@ -627,6 +627,8 @@ def _record_usage_safe(
     fallback_provider_id: Optional[uuid.UUID] = None,
     codex_run_context: Optional[Mapping[str, str]] = None,
     duration_ms: Optional[float] = None,
+    *,
+    first_token_ms: Optional[float] = None,
 ) -> None:
     try:
         with get_db_cm() as db:
@@ -644,6 +646,7 @@ def _record_usage_safe(
                 (codex_run_context or {}).get("codex_turn_id"),
                 (codex_run_context or {}).get("codex_root_turn_id"),
                 duration_ms,
+                first_token_ms=first_token_ms,
             )
     except Exception:  # noqa: BLE001
         logger.exception("Failed to record proxied token usage")
@@ -2440,6 +2443,7 @@ async def proxy_responses(
             fallback_model=request_model,
             reasoning_level=request_reasoning,
             request_mode=request_mode,
+            started_at=request.state.proxy_started_at,
         )
         translator = chat_completions.ChatCompletionStreamTranslator(
             requested_model if isinstance(requested_model, str) else request_model,
@@ -2473,6 +2477,7 @@ async def proxy_responses(
                         chosen_fallback_id,
                         run_context,
                         _request_duration_ms(request),
+                        first_token_ms=accumulator.first_token_ms,
                     )
                     _archive_usage(request, captured)
                 except Exception:  # noqa: BLE001
@@ -2545,6 +2550,7 @@ async def proxy_responses(
         fallback_model=request_model,
         reasoning_level=request_reasoning,
         request_mode=request_mode,
+        started_at=request.state.proxy_started_at,
     )
 
     async def stream_body():
@@ -2653,7 +2659,10 @@ async def proxy_responses(
                             chosen_id = active_account
                             chosen_fallback_id = next_fallback.id if next_fallback is not None else None
                             accumulator = usage.StreamUsageAccumulator(
-                                fallback_model=request_model, reasoning_level=request_reasoning, request_mode=request_mode
+                                fallback_model=request_model,
+                                reasoning_level=request_reasoning,
+                                request_mode=request_mode,
+                                started_at=request.state.proxy_started_at,
                             )
                             _set_archive_metadata(request, account_id=chosen_id, fallback_provider_id=chosen_fallback_id)
                             recovered = True
@@ -2722,6 +2731,7 @@ async def proxy_responses(
                     chosen_fallback_id,
                     run_context,
                     _request_duration_ms(request),
+                    first_token_ms=accumulator.first_token_ms,
                 )
                 _archive_usage(request, captured_usage)
             except Exception:  # noqa: BLE001

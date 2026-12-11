@@ -13,24 +13,27 @@ def test_request_history_counts_percentiles_filters_and_bundle(client, admin_hea
     ids = [uuid.UUID(u["id"]) for u in users]
     with SessionFactory() as db:
 
-        def add(uid, model, hour, size, reported=True):
+        def add(uid, model, hour, size, *, tps=None, first_token_ms=None, reported=True):
             row = dict(
                 id=uuid.uuid4(),
                 user_id=uid,
                 model=model,
                 input_tokens=size,
                 output_tokens=size * 2,
-                tokens_per_second=20 if size else None,
+                tokens_per_second=tps,
+                first_token_ms=first_token_ms,
                 created_at=datetime(2026, 10, 1, hour, tzinfo=timezone.utc),
             )
             if hasattr(UsageRecordDb, "cache_creation_input_tokens"):
                 row.update(cache_creation_input_tokens=0, cache_read_input_tokens=0, usage_reported=reported)
             db.add(UsageRecordDb(**row))
 
-        for size in (10, 100, 1000, 0):
-            add(ids[0], "model-a", 1, size)
-        add(ids[0], "model-b", 1, 50)
-        add(ids[1], "model-a", 1, 9999)
+        add(ids[0], "model-a", 1, 10, tps=10, first_token_ms=100)
+        add(ids[0], "model-a", 1, 100, tps=30, first_token_ms=500)
+        add(ids[0], "model-a", 1, 1000, tps=20)
+        add(ids[0], "model-a", 1, 0)
+        add(ids[0], "model-b", 1, 50, tps=80, first_token_ms=900)
+        add(ids[1], "model-a", 1, 9999, tps=60, first_token_ms=200)
         add(ids[0], "inactive-model", 5, 500)
         db.commit()
     params = {"start": "2026-10-01T00:00:00Z", "end": "2026-10-01T04:00:00Z", "user_id": str(ids[0]), "model": "model-a"}
@@ -40,6 +43,11 @@ def test_request_history_counts_percentiles_filters_and_bundle(client, admin_hea
     point = body["points"][1]
     assert point["requests_by_model"] == {"model-a": 4}
     assert point["requests_by_user"] == {str(ids[0]): 4}
+    assert point["model_tps"] == {"model-a": 20}
+    assert point["model_tps_by_user"] == {"model-a": {str(ids[0]): 20}}
+    assert point["median_first_token_ms_by_user"] == {str(ids[0]): 300}
+    assert body["points"][0]["model_tps_by_user"] == {}
+    assert body["points"][0]["median_first_token_ms_by_user"] == {}
     assert body["user_names"] == {str(ids[0]): "reader-one"}
     assert point["input_distribution"] == {"samples": 3, "p10": 28.0, "median": 100.0, "p90": 820.0}
     assert point["output_distribution"] == {"samples": 3, "p10": 56.0, "median": 200.0, "p90": 1640.0}
@@ -62,10 +70,17 @@ def test_request_history_counts_percentiles_filters_and_bundle(client, admin_hea
     ).json()
     assert unfiltered["points"][1]["requests_by_model"] == {"model-a": 5, "model-b": 1}
     assert unfiltered["points"][1]["requests_by_user"] == {str(ids[0]): 5, str(ids[1]): 1}
+    assert unfiltered["points"][1]["model_tps"] == {"model-a": 30, "model-b": 80}
+    assert unfiltered["points"][1]["model_tps_by_user"] == {
+        "model-a": {str(ids[0]): 20, str(ids[1]): 60},
+        "model-b": {str(ids[0]): 80},
+    }
+    assert unfiltered["points"][1]["median_first_token_ms_by_user"] == {str(ids[0]): 500, str(ids[1]): 200}
     daily = client.get("/api/v1/stats/activity", headers=admin_headers, params={**params, "end": "2026-10-04T00:00:00Z"}).json()
     assert daily["granularity"] == "day"
     assert daily["points"][0]["input_distribution"]["median"] == 100
     assert daily["points"][1]["input_distribution"] is None
+    assert daily["points"][0]["median_first_token_ms_by_user"] == {str(ids[0]): 300}
 
 
 @pytest.mark.parametrize(

@@ -40,6 +40,7 @@ def test_sync_canonical_schema_adds_post_squash_columns_to_existing_tables():
             connection.execute(text(f"ALTER TABLE accounts DROP COLUMN {column_name}"))
         connection.execute(text("ALTER TABLE usage_records DROP COLUMN fallback_provider_id"))
         connection.execute(text("ALTER TABLE usage_records DROP COLUMN billed_cost_usd"))
+        connection.execute(text("ALTER TABLE usage_records DROP COLUMN first_token_ms"))
         connection.execute(text("DROP TABLE openai_fallbacks"))
     assert "allowed_models_json" not in {column["name"] for column in inspect(engine).get_columns("users")}
     assert user_policy_columns.isdisjoint({column["name"] for column in inspect(engine).get_columns("users")})
@@ -57,7 +58,7 @@ def test_sync_canonical_schema_adds_post_squash_columns_to_existing_tables():
     assert quota_columns <= account_columns
     assert "authenticated_override" in account_columns
     assert inspect(engine).has_table("openai_fallbacks")
-    assert {"fallback_provider_id", "billed_cost_usd"} <= usage_columns
+    assert {"fallback_provider_id", "billed_cost_usd", "first_token_ms"} <= usage_columns
     with engine.begin() as connection:
         modes = connection.execute(text("SELECT allowed_request_modes_json FROM users WHERE name = 'legacy-all-modes'")).scalar_one()
     assert modes == '["standard","fast","ultrafast"]'

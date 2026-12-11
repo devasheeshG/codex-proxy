@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -92,8 +93,12 @@ class StreamUsageAccumulator:
         fallback_model: Optional[str] = None,
         reasoning_level: Optional[str] = None,
         request_mode: str = "standard",
+        *,
+        started_at: Optional[float] = None,
     ) -> None:
         self._buffer = ""
+        self._started_at = started_at
+        self.first_token_ms: Optional[float] = None
         self._fallback_model = fallback_model
         self._reasoning_level = reasoning_level
         self._request_mode = request_mode
@@ -127,6 +132,10 @@ class StreamUsageAccumulator:
         if not isinstance(event, Mapping):
             return
         event_type = event.get("type")
+        if self.first_token_ms is None and self._started_at is not None and event_type == "response.output_text.delta":
+            delta = event.get("delta")
+            if isinstance(delta, str) and delta:
+                self.first_token_ms = round(max(0.0, time.perf_counter() - self._started_at) * 1000, 3)
         if isinstance(event_type, str):
             self.event_types.add(event_type)
         if event_type == "response.output_item.done" and isinstance(event.get("item"), Mapping):
@@ -258,6 +267,8 @@ def record_usage(
     codex_turn_id: Optional[str] = None,
     codex_root_turn_id: Optional[str] = None,
     duration_ms: Optional[float] = None,
+    *,
+    first_token_ms: Optional[float] = None,
 ) -> None:
     from app import pricing
 
@@ -294,6 +305,7 @@ def record_usage(
             codex_root_turn_id=codex_root_turn_id,
             billed_cost_usd=billed_cost,
             duration_ms=duration_ms,
+            first_token_ms=first_token_ms,
             tokens_per_second=(usage.output_tokens / (duration_ms / 1000.0) if duration_ms and duration_ms > 0 and usage.output_tokens > 0 else None),
             created_at=now,
         )

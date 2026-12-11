@@ -26,9 +26,19 @@ import {
 } from "@/lib/requestAnalytics";
 import { STACK_COLORS } from "@/components/Charts";
 
-type View = "tps" | "models" | "users" | "pooledFailures" | "failures" | "fallbacks";
+type View =
+    | "tps"
+    | "userTps"
+    | "ttft"
+    | "models"
+    | "users"
+    | "pooledFailures"
+    | "failures"
+    | "fallbacks";
 const VIEWS: { value: View; label: string }[] = [
     { value: "tps", label: "TPS" },
+    { value: "userTps", label: "TPS by user" },
+    { value: "ttft", label: "Time to first token" },
     { value: "models", label: "Requests by model" },
     { value: "users", label: "Requests by user" },
     { value: "pooledFailures", label: "Pooled account failure rate by user" },
@@ -38,6 +48,11 @@ const VIEWS: { value: View; label: string }[] = [
 const AXIS = "var(--color-chart-axis)";
 const GRID = "var(--color-chart-grid)";
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 2 });
+const seconds = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+
+function formatFirstToken(ms: number) {
+    return ms < 1000 ? `${Math.round(ms)} ms` : `${seconds.format(ms / 1000)} s`;
+}
 function colorFor(index: number) {
     return index < STACK_COLORS.length
         ? STACK_COLORS[index]
@@ -65,10 +80,26 @@ function dates(ts: string, hourly: boolean) {
 
 export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse }) {
     const [view, setView] = useState<View>("tps");
+    const [tpsModel, setTpsModel] = useState("");
     const [hidden, setHidden] = useState<Set<string>>(new Set());
     const id = useId();
     const hourly = activity.granularity === "hour";
+    const userTpsView = view === "userTps";
+    const ttftView = view === "ttft";
+    const tpsView = view === "tps" || userTpsView;
+    const tpsModels = useMemo(
+        () =>
+            [
+                ...new Set(
+                    activity.points.flatMap((point) => Object.keys(point.model_tps_by_user ?? {})),
+                ),
+            ].sort(),
+        [activity],
+    );
+    const selectedTpsModel = tpsModels.includes(tpsModel) ? tpsModel : (tpsModels[0] ?? "");
     const userView =
+        userTpsView ||
+        ttftView ||
         view === "users" ||
         view === "pooledFailures" ||
         view === "failures" ||
@@ -116,10 +147,16 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                 ),
             );
         if (view === "fallbacks") return requestRateBuckets(fallbackBuckets, outcomeBuckets);
+        if (view === "userTps")
+            return activity.points.map(
+                (point) => point.model_tps_by_user?.[selectedTpsModel] ?? {},
+            );
+        if (view === "ttft")
+            return activity.points.map((point) => point.median_first_token_ms_by_user ?? {});
         return activity.points.map((point) =>
             view === "tps" ? point.model_tps : point.requests_by_model,
         );
-    }, [activity, fallbackBuckets, outcomeBuckets, pooledFailureBuckets, view]);
+    }, [activity, fallbackBuckets, outcomeBuckets, pooledFailureBuckets, selectedTpsModel, view]);
 
     const series = useMemo(() => {
         const totals = new Map<string, number>();
@@ -135,16 +172,19 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                 totals.set(key, (totals.get(key) ?? 0) + count);
             }
         }
-        const colorKeys = userView
-            ? [...totals.keys()].sort()
-            : [
-                  ...new Set(
-                      activity.points.flatMap((point) => [
-                          ...Object.keys(point.requests_by_model ?? {}),
-                          ...Object.keys(point.model_tps ?? {}),
-                      ]),
-                  ),
-              ].sort();
+        const colorKeys =
+            userTpsView || ttftView
+                ? [...new Set([...Object.keys(activity.user_names ?? {}), ...totals.keys()])].sort()
+                : userView
+                  ? [...totals.keys()].sort()
+                  : [
+                        ...new Set(
+                            activity.points.flatMap((point) => [
+                                ...Object.keys(point.requests_by_model ?? {}),
+                                ...Object.keys(point.model_tps ?? {}),
+                            ]),
+                        ),
+                    ].sort();
         return orderRequestSeries(totals, userView).map((key) => ({
             id: key,
             key: requestSeriesKey(view, key),
@@ -161,6 +201,8 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
         pooledFailureBuckets,
         pooledFailureView,
         outcomeBuckets,
+        ttftView,
+        userTpsView,
         userView,
         view,
     ]);
@@ -168,7 +210,12 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
     const effectiveHidden = visible.length ? hidden : new Set<string>();
     const data = activity.points.map((point, index) => ({
         ...dates(point.ts, hourly),
-        ...requestChartRow(point.ts, buckets[index], series, view === "tps" || rateView ? null : 0),
+        ...requestChartRow(
+            point.ts,
+            buckets[index],
+            series,
+            tpsView || ttftView || rateView ? null : 0,
+        ),
         outcomes: rateView ? outcomeBuckets[index] : undefined,
         fallbacks: fallbackView ? fallbackBuckets[index] : undefined,
         pooledFailures: pooledFailureView ? pooledFailureBuckets[index] : undefined,
@@ -185,7 +232,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                 <div
                     role="tablist"
                     aria-label="Request analytics view"
-                    className="border-ink-700 bg-ink-900 grid grid-cols-2 gap-1 rounded-lg border p-1 sm:grid-cols-3"
+                    className="border-ink-700 bg-ink-900 grid grid-cols-2 gap-1 rounded-lg border p-1 sm:grid-cols-4"
                 >
                     {VIEWS.map((tab) => (
                         <button
@@ -214,7 +261,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                 document.getElementById(`${id}-${VIEWS[next].value}`)?.focus();
                             }}
                             onClick={() => setView(tab.value)}
-                            className={`focus-visible:outline-brand-400 min-w-0 rounded-md px-3 py-2 text-xs font-medium whitespace-normal transition-colors focus-visible:outline-2 xl:whitespace-nowrap ${view === tab.value ? "bg-ink-700 text-fog-100 shadow-sm" : "text-fog-400 hover:text-fog-200"}`}
+                            className={`focus-visible:outline-brand-400 min-w-0 rounded-md px-2 py-2.5 text-xs font-medium whitespace-normal transition-colors focus-visible:outline-2 sm:px-3 ${view === tab.value ? "bg-ink-700 text-fog-100 shadow-sm" : "text-fog-400 hover:text-fog-200"}`}
                         >
                             {tab.label}
                         </button>
@@ -227,6 +274,25 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                 aria-labelledby={`${id}-${view}`}
                 className="border-ink-700 min-w-0 border-t px-3 py-5 sm:px-5"
             >
+                {userTpsView && tpsModels.length ? (
+                    <label className="mb-4 flex max-w-full flex-wrap items-center gap-2 sm:gap-3">
+                        <span className="text-fog-300 text-xs font-medium">Model</span>
+                        <select
+                            value={selectedTpsModel}
+                            onChange={(event) => setTpsModel(event.target.value)}
+                            className="border-ink-600 bg-ink-900 text-fog-100 focus-visible:outline-brand-400 min-h-9 max-w-full min-w-0 flex-1 rounded-md border px-2.5 text-sm focus-visible:outline-2 sm:flex-none"
+                        >
+                            {tpsModels.map((model) => (
+                                <option key={model} value={model}>
+                                    {model}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                ) : null}
+                {ttftView && series.length ? (
+                    <p className="text-fog-400 mb-3 text-xs">Median time to first text</p>
+                ) : null}
                 {series.length ? (
                     <>
                         <div
@@ -292,20 +358,17 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                         stroke={AXIS}
                                         tickLine={false}
                                         axisLine={false}
-                                        width={rateView ? 56 : 44}
+                                        width={rateView || ttftView ? 56 : 44}
                                         tick={{ fontSize: 11 }}
                                         domain={rateView ? [0, 1] : [0, "auto"]}
                                         ticks={rateView ? [0, 0.25, 0.5, 0.75, 1] : undefined}
-                                        allowDecimals={
-                                            view === "tps" ||
-                                            pooledFailureView ||
-                                            failureView ||
-                                            fallbackView
-                                        }
+                                        allowDecimals={tpsView || ttftView || rateView}
                                         tickFormatter={(value: number) =>
-                                            pooledFailureView || failureView || fallbackView
+                                            rateView
                                                 ? percent.format(value)
-                                                : String(formatCompactNumber(value))
+                                                : ttftView
+                                                  ? formatFirstToken(value)
+                                                  : String(formatCompactNumber(value))
                                         }
                                     />
                                     <Tooltip
@@ -350,9 +413,11 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                                                   : counts?.failed;
                                                             const value = rateView
                                                                 ? percent.format(entry.value)
-                                                                : view === "tps"
+                                                                : tpsView
                                                                   ? `${entry.value.toFixed(2)} t/s`
-                                                                  : `${entry.value.toLocaleString()} req`;
+                                                                  : ttftView
+                                                                    ? formatFirstToken(entry.value)
+                                                                    : `${entry.value.toLocaleString()} req`;
                                                             return (
                                                                 <li
                                                                     key={entry.key}
@@ -397,7 +462,7 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                                             name={s.label}
                                             stroke={s.color}
                                             strokeWidth={2.4}
-                                            type="monotone"
+                                            type={userTpsView || ttftView ? "linear" : "monotone"}
                                             dot={{ r: 2, strokeWidth: 0, fill: s.color }}
                                             activeDot={{ r: 5, fill: s.color }}
                                             hide={effectiveHidden.has(`${view}:${s.id}`)}
@@ -411,11 +476,13 @@ export function RequestAnalyticsCard({ activity }: { activity: ActivityResponse 
                     </>
                 ) : (
                     <div className="text-fog-400 flex h-[280px] items-center justify-center text-sm">
-                        {view === "tps"
+                        {tpsView
                             ? "No TPS measurements in this range."
-                            : rateView
-                              ? "No finalized requests in this range."
-                              : "No requests in this range."}
+                            : ttftView
+                              ? "No first-token measurements in this range."
+                              : rateView
+                                ? "No finalized requests in this range."
+                                : "No requests in this range."}
                     </div>
                 )}
             </div>

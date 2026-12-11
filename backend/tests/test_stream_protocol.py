@@ -185,6 +185,7 @@ def test_late_failure_keeps_reported_tokens_cost_and_tps(client, admin_headers, 
         row = db.query(UsageRecordDb).one()
         assert (row.input_tokens, row.output_tokens) == (120, 30)
         assert row.billed_cost_usd > 0 and row.tokens_per_second > 0
+        assert 0 < row.first_token_ms <= row.duration_ms
         rid = row.request_id
     events = client.get("/api/v1/events", params={"request_id": rid}, headers=admin_headers).json()["events"]
     assert events
@@ -194,6 +195,9 @@ def test_late_failure_keeps_reported_tokens_cost_and_tps(client, admin_headers, 
 
 def test_delayed_pre_output_failure_retries_next_account(monkeypatch, client, seed_account, make_user):
     import respx
+
+    from app.utils.postgres import UsageRecordDb
+    from app.utils.postgres.base import SessionFactory
 
     class DelayedFailure(httpx.AsyncByteStream):
         async def __aiter__(self):
@@ -213,7 +217,7 @@ def test_delayed_pre_output_failure_retries_next_account(monkeypatch, client, se
     seed_account("delayed-capacity-first")
     seed_account("delayed-capacity-second")
     secret = make_user("delayed-capacity-user")
-    completed = frame(
+    completed = frame("response.output_text.delta", delta="hello") + frame(
         "response.completed",
         response={
             "id": "resp_second",
@@ -238,6 +242,9 @@ def test_delayed_pre_output_failure_retries_next_account(monkeypatch, client, se
     assert route.call_count == 2
     assert "resp_second" in response.text
     assert "Selected model is at capacity" not in response.text
+    with SessionFactory() as db:
+        row = db.query(UsageRecordDb).one()
+        assert 50 <= row.first_token_ms <= row.duration_ms
 
 
 def test_completed_event_outcome_does_not_require_redundant_status(monkeypatch):

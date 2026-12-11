@@ -198,6 +198,8 @@ class ActivityPoint(BaseModel):
     input_distribution: Optional[TokenDistributionPoint] = None
     output_distribution: Optional[TokenDistributionPoint] = None
     model_tps: dict[str, float] = Field(default_factory=dict)
+    model_tps_by_user: dict[str, dict[str, float]] = Field(default_factory=dict)  # Model -> user ID -> average TPS.
+    median_first_token_ms_by_user: dict[str, float] = Field(default_factory=dict)
     ts: str  # ISO 8601 UTC bucket start ("2026-06-21T00:00:00+00:00" for a day, "...T14:00:00+00:00" for an hour)
     requests: int
     tokens: int
