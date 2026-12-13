@@ -7,6 +7,7 @@ from typing import Dict, Optional
 # billed at these rates; the dashboard uses them only as an approximate API
 # equivalent. Keep this table aligned with https://developers.openai.com/api/docs/pricing.
 PRICING: Dict[str, Dict[str, float]] = {
+    "gpt-6.3-astra": {"input": 8.0, "cached_input": 0.4, "cache_write": 10.0, "output": 40.0},
     "gpt-6.2-astra": {"input": 8.0, "cached_input": 0.4, "cache_write": 10.0, "output": 40.0},
     "gpt-6.2-sol": {"input": 2.0, "cached_input": 0.1, "cache_write": 2.5, "output": 10.0},
     "gpt-6.1-terra": {"input": 1.0, "cached_input": 0.05, "cache_write": 1.25, "output": 5.0},
@@ -29,6 +30,7 @@ PRICING: Dict[str, Dict[str, float]] = {
 # 272K input-token threshold. The multiplier applies to the full request.
 LONG_CONTEXT_INPUT_TOKEN_THRESHOLD = 272_000
 LONG_CONTEXT_PRICING: Dict[str, Dict[str, float]] = {
+    "gpt-6.3-astra": {"input": 16.0, "cached_input": 0.8, "cache_write": 20.0, "output": 60.0},
     "gpt-6.2-astra": {"input": 16.0, "cached_input": 0.8, "cache_write": 20.0, "output": 60.0},
     "gpt-6.2-sol": {"input": 4.0, "cached_input": 0.2, "cache_write": 5.0, "output": 15.0},
     "gpt-6-astra": {"input": 20.0, "cached_input": 2.0, "cache_write": 25.0, "output": 75.0},

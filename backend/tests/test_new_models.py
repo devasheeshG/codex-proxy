@@ -11,7 +11,7 @@ from app.model_catalog import DEFAULT_MODEL_IDS
 from app.utils.postgres import AccountDb
 from app.utils.postgres.base import SessionFactory
 
-NEW_MODELS = ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra")
+NEW_MODELS = ("gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra")
 RESPONSES = f"{config.UPSTREAM_CODEX_BASE_URL}/responses"
 
 
@@ -35,7 +35,7 @@ def test_new_model_routes_with_stale_catalog_and_respects_user_policy(client, ad
     assert response.status_code == 200, response.text
     sent = json.loads(route.calls[0].request.content)
     assert sent["model"] == model
-    assert sent["reasoning"]["effort"] == ("medium" if model.startswith("gpt-6.2-") else "none")
+    assert sent["reasoning"]["effort"] == ("medium" if model in {"gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"} else "none")
     assert client.post("/api/v1/responses", headers=headers, json={"model": "gpt-6-sol", "input": "OK"}).status_code == 403
     assert route.call_count == 1
 
@@ -65,7 +65,7 @@ def test_new_model_rejection_fails_over_without_remapping(client, seed_account, 
     assert all(json.loads(call.request.content)["model"] == model for call in route.calls)
 
 
-@pytest.mark.parametrize(("model", "expected"), [("gpt-6.2-astra", 97.6), ("gpt-6.2-sol", 24.4), ("gpt-6.1-terra", 12.2)])
+@pytest.mark.parametrize(("model", "expected"), [("gpt-6.3-astra", 97.6), ("gpt-6.2-astra", 97.6), ("gpt-6.2-sol", 24.4), ("gpt-6.1-terra", 12.2)])
 def test_new_model_usage_prices_include_cache(model, expected):
     assert model in DEFAULT_MODEL_IDS
     assert pricing.cost_usd(

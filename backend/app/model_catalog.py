@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.utils import request_policy
 
 CURRENT_GPT_MODEL_IDS: tuple[str, ...] = (
+    "gpt-6.3-astra",
     "gpt-6.2-astra",
     "gpt-6.2-sol",
     "gpt-6.1-terra",
@@ -34,11 +35,12 @@ DEFAULT_MODEL_IDS: tuple[str, ...] = (
     "gpt-6.1-terra",
     "gpt-6.2-astra",
     "gpt-6.2-sol",
+    "gpt-6.3-astra",
     "codex-auto-review",
 )
 
 # Newly released gateway models may precede the account catalog rollout.
-CATALOG_PROPAGATION_MODELS = frozenset({"gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol"})
+CATALOG_PROPAGATION_MODELS = frozenset({"gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"})
 
 
 # Backwards-compatible import for integrations that used the old constant.

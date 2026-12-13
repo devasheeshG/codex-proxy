@@ -1766,7 +1766,7 @@ async def proxy_responses(
             if operation == "create":
                 request_reasoning = usage.reasoning_level_from_request(parsed_request)
                 if request_reasoning is None:
-                    default_effort = "medium" if str(request_model).lower() in {"gpt-6.2-astra", "gpt-6.2-sol"} else "none"
+                    default_effort = "medium" if str(request_model).lower() in {"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"} else "none"
                     reasoning = parsed_request.get("reasoning")
                     if reasoning is None:
                         parsed_request["reasoning"] = {"effort": default_effort}

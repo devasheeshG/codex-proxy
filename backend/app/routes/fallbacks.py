@@ -25,7 +25,7 @@ from app.utils.postgres import OpenAIFallbackDb, UsageRecordDb, get_db
 
 router = APIRouter(tags=["OpenAI fallbacks"], prefix="/fallbacks")
 settings = config.get_settings()
-_CANARY_PREFERRED_MODELS = ("gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-6-sol")
+_CANARY_PREFERRED_MODELS = ("gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-6-sol")
 _MIN_CANARY_OUTPUT_TOKENS = 16
 
 
