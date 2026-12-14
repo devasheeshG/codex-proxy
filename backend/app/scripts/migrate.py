@@ -53,12 +53,22 @@ def normalize_legacy_head() -> None:
         )
 
 
+def _sync_fallback_model_policy_columns() -> None:
+    # Release each DDL lock before acquiring the next one. Live usage writes
+    # can touch users and fallbacks in the same transaction through foreign keys.
+    for table in ("users", "presets", "openai_fallbacks"):
+        with engine.begin() as connection:
+            inspector = inspect(connection)
+            if inspector.has_table(table) and not any(col["name"] == "fallback_model_policy_json" for col in inspector.get_columns(table)):
+                connection.exec_driver_sql("SET LOCAL lock_timeout = '20s'")
+                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS fallback_model_policy_json TEXT"))
+
+
 def sync_canonical_schema() -> None:
     """Apply additive schema fields introduced after the history was squashed to revision 001."""
+    _sync_fallback_model_policy_columns()
     with engine.begin() as connection:
         OpenAIFallbackDb.__table__.create(connection, checkfirst=True)
-        if "fallback_model_policy_json" not in {column["name"] for column in inspect(connection).get_columns("openai_fallbacks")}:
-            connection.execute(text("ALTER TABLE openai_fallbacks ADD COLUMN IF NOT EXISTS fallback_model_policy_json TEXT"))
         inspector = inspect(connection)
         if not inspector.has_table("users"):
             return
@@ -70,7 +80,6 @@ def sync_canonical_schema() -> None:
         user_policy_columns = {
             "priority": "INTEGER NOT NULL DEFAULT 1",
             "fallback_enabled": "BOOLEAN NOT NULL DEFAULT FALSE",
-            "fallback_model_policy_json": "TEXT",
             "rate_limit_per_hour": "INTEGER",
             "rate_limit_per_day": "INTEGER",
             "lifetime_token_budget": "BIGINT",
@@ -123,8 +132,6 @@ def sync_canonical_schema() -> None:
         connection.execute(text('ALTER TABLE users ALTER COLUMN allowed_request_modes_json SET DEFAULT \'["standard","fast","ultrafast"]\''))
         PresetDb.__table__.create(connection, checkfirst=True)
         preset_columns_existing = {column["name"] for column in inspect(connection).get_columns("presets")}
-        if "fallback_model_policy_json" not in preset_columns_existing:
-            connection.execute(text("ALTER TABLE presets ADD COLUMN IF NOT EXISTS fallback_model_policy_json TEXT"))
         needs_fallback_policy_backfill = "fallback_enabled" not in preset_columns_existing
         if needs_fallback_policy_backfill:
             connection.execute(text("ALTER TABLE presets ADD COLUMN fallback_enabled BOOLEAN NOT NULL DEFAULT FALSE"))
