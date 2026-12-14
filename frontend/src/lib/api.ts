@@ -389,9 +389,11 @@ export const api = {
 
     // OpenAI-compatible pay-as-you-go fallbacks. Secrets are write-only and
     // are never included in any response payload.
-    async fallbacks(): Promise<OpenAIFallback[]> {
-        const res = await request<{ fallbacks: OpenAIFallback[] }>("/v1/fallbacks");
-        return res.fallbacks;
+    async fallbacks() {
+        const res = await request<{ fallbacks: OpenAIFallback[]; configured_models: string[] }>(
+            "/v1/fallbacks",
+        );
+        return res;
     },
     async createFallback(input: {
         fallback_model_policy?: FallbackModelPolicy;

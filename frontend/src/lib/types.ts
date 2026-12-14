@@ -404,6 +404,7 @@ export interface OpenAIFallback {
     monthly_spend_usd: number;
     monthly_spend_remaining_usd: number | null;
     monthly_spend_reset_at: string;
+    discovered_models?: string[];
     model_count: number;
     model_catalog_refreshed_at: string | null;
     last_used_at: string | null;

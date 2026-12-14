@@ -10,7 +10,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.utils import presets, request_policy, security
-from app.utils.fallback_model_policy import FallbackModelPolicy, read_policy
+from app.utils.fallback_model_policy import FallbackModelPolicy, encode_policy, read_policy
 from app.utils.models.api.users import _normalize_model_overrides, _normalize_model_values
 from app.utils.postgres import PresetDb, UserDb, get_db
 
@@ -91,7 +91,7 @@ def _write(preset, payload):
     preset.name = payload.name.strip()
     preset.fallback_enabled = payload.fallback_enabled
     if payload.fallback_model_policy is not None:
-        preset.fallback_model_policy_json = payload.fallback_model_policy.model_dump_json()
+        preset.fallback_model_policy_json = encode_policy(payload.fallback_model_policy, previous=preset.fallback_model_policy_json)
     preset.allowed_models_json = request_policy.encode_models(payload.allowed_models) if payload.allowed_models is not None else None
     preset.allowed_reasoning_levels_json = request_policy.encode_choices(payload.allowed_reasoning_levels, request_policy.ALL_REASONING_LEVELS)
     preset.allowed_request_modes_json = request_policy.encode_choices(payload.allowed_request_modes, request_policy.ALL_REQUEST_MODES)

@@ -187,6 +187,7 @@ def to_api(db: Session, provider: OpenAIFallbackDb) -> OpenAIFallback:
         monthly_spend_remaining_usd=None if limit is None else round(max(limit - spent, 0.0), 6),
         monthly_spend_reset_at=usage.month_reset_at(),
         fallback_model_policy=read_policy(provider.fallback_model_policy_json),
+        discovered_models=sorted(known_models or ()),
         model_count=len(known_models or ()),
         model_catalog_refreshed_at=provider.model_catalog_refreshed_at,
         last_used_at=provider.last_used_at,

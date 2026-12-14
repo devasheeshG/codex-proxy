@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.logger import get_logger
 from app.model_catalog import configured_model_ids
 from app.utils import presets, request_policy, security, usage
+from app.utils.fallback_model_policy import encode_policy
 from app.utils.models.api import (
     ApiKey,
     ApiKeyCreatedResponse,
@@ -218,7 +219,7 @@ def create_user(
         active=True,
         priority=request.priority,
         fallback_enabled=request.fallback_enabled,
-        fallback_model_policy_json=request.fallback_model_policy.model_dump_json(),
+        fallback_model_policy_json=encode_policy(request.fallback_model_policy),
         rate_limit_per_minute=request.rate_limit_per_minute,
         rate_limit_per_hour=request.rate_limit_per_hour,
         rate_limit_per_day=request.rate_limit_per_day,
@@ -323,7 +324,7 @@ def update_user(
         user.fallback_enabled = request.fallback_enabled
         _track_policy_override(db, user, "fallback_enabled")
     if request.fallback_model_policy is not None:
-        user.fallback_model_policy_json = request.fallback_model_policy.model_dump_json()
+        user.fallback_model_policy_json = encode_policy(request.fallback_model_policy, previous=user.fallback_model_policy_json)
         _track_policy_override(db, user, "fallback_model_policy")
     if request.rate_limit_per_minute is not None:
         user.rate_limit_per_minute = request.rate_limit_per_minute

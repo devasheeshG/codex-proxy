@@ -33,6 +33,7 @@ class OpenAIFallback(BaseModel):
     monthly_spend_remaining_usd: Optional[float]
     monthly_spend_reset_at: datetime
     fallback_model_policy: FallbackModelPolicy
+    discovered_models: list[str]
     model_count: int
     model_catalog_refreshed_at: Optional[datetime]
     last_used_at: Optional[datetime]
@@ -72,3 +73,4 @@ class OpenAIFallbackResponse(BaseModel):
 
 class ListOpenAIFallbacksResponse(BaseModel):
     fallbacks: List[OpenAIFallback]
+    configured_models: list[str]

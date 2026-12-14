@@ -57,6 +57,7 @@ function egressTargetLabel(provider: OpenAIFallback, targets: EgressTarget[]): s
 
 export default function FallbacksPage() {
     const [providers, setProviders] = useState<OpenAIFallback[] | null>(null);
+    const [configuredModels, setConfiguredModels] = useState<string[]>([]);
     const [egressTargets, setEgressTargets] = useState<EgressTarget[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -73,7 +74,8 @@ export default function FallbacksPage() {
         try {
             const [loaded, targets] = await Promise.all([api.fallbacks(), api.egressTargets()]);
             if (requestId !== loadRequestId.current) return;
-            setProviders(loaded);
+            setProviders(loaded.fallbacks);
+            setConfiguredModels(loaded.configured_models ?? []);
             setEgressTargets(targets);
         } catch (err) {
             if (requestId !== loadRequestId.current) return;
@@ -316,6 +318,7 @@ export default function FallbacksPage() {
             {showAdd ? (
                 <FallbackModal
                     egressTargets={egressTargets}
+                    configuredModels={configuredModels}
                     onClose={() => setShowAdd(false)}
                     onDone={(created) => {
                         setShowAdd(false);
@@ -328,6 +331,7 @@ export default function FallbacksPage() {
                 <FallbackModal
                     provider={editTarget}
                     egressTargets={egressTargets}
+                    configuredModels={configuredModels}
                     onClose={() => setEditTarget(null)}
                     onDone={(updated) => {
                         setEditTarget(null);
@@ -382,11 +386,13 @@ function SummaryCell({
 function FallbackModal({
     provider,
     egressTargets,
+    configuredModels,
     onClose,
     onDone,
 }: {
     provider?: OpenAIFallback;
     egressTargets: EgressTarget[];
+    configuredModels: string[];
     onClose: () => void;
     onDone: (provider: OpenAIFallback) => void;
 }) {
@@ -417,7 +423,7 @@ function FallbackModal({
             const saved = provider
                 ? await api.updateFallback(provider.id, {
                       label: label.trim(),
-                      base_url: baseUrl.trim(),
+                      ...(baseUrl.trim() !== provider.base_url ? { base_url: baseUrl.trim() } : {}),
                       ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
                       ...(parsedLimit === null
                           ? { clear_monthly_spend_limit: true }
@@ -529,6 +535,12 @@ function FallbackModal({
                     </Field>
                 </div>
                 <FallbackModelPolicyEditor
+                    models={[
+                        ...configuredModels,
+                        ...(!apiKey.trim() && baseUrl.trim() === provider?.base_url
+                            ? (provider.discovered_models ?? [])
+                            : []),
+                    ]}
                     value={fallbackModelPolicy}
                     onChange={setFallbackModelPolicy}
                 />

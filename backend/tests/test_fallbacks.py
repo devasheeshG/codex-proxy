@@ -366,13 +366,20 @@ def test_long_context_fallback_pricing_reconciles_old_cost_and_enforces_cap(clie
 @pytest.mark.respx(assert_all_called=False)
 def test_fallback_model_policy_uses_effective_model(client, admin_headers, respx_mock, block):
     effective, requested = "gpt-6-sol", "gpt-6-luna"
-    provider_policy = {"allowed_models": [effective], "denied_models": [effective] if block == "provider" else []}
+    provider_policy = (
+        {"allowed_models": None, "denied_models": [effective]}
+        if block == "provider"
+        else {
+            "allowed_models": [effective],
+            "denied_models": [],
+        }
+    )
     provider = _create(client, admin_headers, fallback_model_policy={"allowed_models": []})
     updated = client.put(f"/api/v1/fallbacks/{provider['id']}", headers=admin_headers, json={"fallback_model_policy": provider_policy})
     assert updated.status_code == 200, updated.text
     assert updated.json()["fallback"]["fallback_model_policy"] == provider_policy
     user_policy = {
-        "allowed_models": [] if block == "empty" else [effective.upper(), effective],
+        "allowed_models": None if block == "user" else ([] if block == "empty" else [effective.upper(), effective]),
         "denied_models": [effective] if block == "user" else [],
     }
     created = client.post(
@@ -387,7 +394,7 @@ def test_fallback_model_policy_uses_effective_model(client, admin_headers, respx
     )
     assert created.status_code == 201, created.text
     user = created.json()["user"]
-    assert user["fallback_model_policy"]["allowed_models"] == ([] if block == "empty" else [effective])
+    assert user["fallback_model_policy"]["allowed_models"] == (None if block == "user" else ([] if block == "empty" else [effective]))
     issued = client.post(f"/api/v1/users/{user['id']}/keys", headers=admin_headers, json={"label": "routing"})
     headers = {"Authorization": "Bearer " + issued.json()["secret"]}
     route = respx_mock.post("https://fallback.example/v1/responses").mock(
@@ -400,3 +407,69 @@ def test_fallback_model_policy_uses_effective_model(client, admin_headers, respx
     else:
         assert response.status_code == 503, response.text
         assert route.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        {"allowed_models": ["invented-model"]},
+        {"denied_models": ["invented-model"]},
+        {"allowed_models": ["gpt-6-sol"], "denied_models": ["gpt-6-luna"]},
+    ],
+)
+def test_policy_changes_reject_unknown_models_or_mixed_modes(client, admin_headers, policy):
+    provider = _create(client, admin_headers)
+    user = client.post("/api/v1/users", headers=admin_headers, json={"name": "policy-user"}).json()["user"]
+    for path in (f"/api/v1/fallbacks/{provider['id']}", f"/api/v1/users/{user['id']}"):
+        response = client.put(path, headers=admin_headers, json={"fallback_model_policy": policy})
+        assert response.status_code == 422, response.text
+    for path, body in (
+        ("/api/v1/fallbacks", {"label": "API", "base_url": "https://other.example", "api_key": "test-api-secret"}),
+        ("/api/v1/users", {"name": "another"}),
+        ("/api/v1/presets", {"name": "Policy preset"}),
+    ):
+        response = client.post(path, headers=admin_headers, json={**body, "fallback_model_policy": policy})
+        assert response.status_code == 422, response.text
+
+
+def test_provider_model_options_cover_configured_and_discovered_models(client, admin_headers):
+    provider = _create(client, admin_headers)
+    provider_id = provider["id"]
+    with SessionFactory.begin() as db:
+        db.get(OpenAIFallbackDb, provider_id).model_catalog_json = '[{"id":"discovered-model"}]'
+    response = client.get("/api/v1/fallbacks", headers=admin_headers).json()
+    assert "gpt-6-sol" in response["configured_models"]
+    assert response["fallbacks"][0]["discovered_models"] == ["discovered-model"]
+    path = f"/api/v1/fallbacks/{provider_id}"
+    saved = client.put(
+        path,
+        headers=admin_headers,
+        json={
+            "base_url": provider["base_url"],
+            "fallback_model_policy": {"allowed_models": ["discovered-model"]},
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["fallback"]["discovered_models"] == ["discovered-model"]
+    assert saved.json()["fallback"]["fallback_model_policy"]["allowed_models"] == ["discovered-model"]
+
+
+def test_legacy_combined_rules_keep_effective_allowlist(client, admin_headers):
+    provider = _create(client, admin_headers)
+    with SessionFactory.begin() as db:
+        db.get(OpenAIFallbackDb, provider["id"]).fallback_model_policy_json = json.dumps(
+            {
+                "allowed_models": ["legacy-model", "gpt-6-sol"],
+                "denied_models": ["gpt-6-sol"],
+            }
+        )
+    item = client.get("/api/v1/fallbacks", headers=admin_headers).json()["fallbacks"][0]
+    assert item["fallback_model_policy"] == {"allowed_models": ["legacy-model"], "denied_models": []}
+    response = client.put(
+        f"/api/v1/fallbacks/{provider['id']}",
+        headers=admin_headers,
+        json={
+            "fallback_model_policy": item["fallback_model_policy"],
+        },
+    )
+    assert response.status_code == 200, response.text

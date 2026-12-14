@@ -12,8 +12,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import config
+from app.model_catalog import configured_model_ids
 from app.utils import crypto, egress, openai_fallbacks, security
-from app.utils.fallback_model_policy import read_policy
+from app.utils.fallback_model_policy import encode_policy, read_policy
 from app.utils.models.api import (
     AccountStatus,
     CreateOpenAIFallbackRequest,
@@ -51,7 +52,9 @@ def list_fallbacks(
 ) -> ListOpenAIFallbacksResponse:
     openai_fallbacks.normalize_expired_cooldowns(db)
     providers = db.query(OpenAIFallbackDb).order_by(OpenAIFallbackDb.priority.asc(), OpenAIFallbackDb.created_at.asc()).all()
-    return ListOpenAIFallbacksResponse(fallbacks=[openai_fallbacks.to_api(db, provider) for provider in providers])
+    return ListOpenAIFallbacksResponse(
+        fallbacks=[openai_fallbacks.to_api(db, provider) for provider in providers], configured_models=list(configured_model_ids())
+    )
 
 
 @router.post("", response_model=OpenAIFallbackResponse, status_code=status.HTTP_201_CREATED)
@@ -75,7 +78,7 @@ def create_fallback(
         key_hint=openai_fallbacks.key_hint(raw_key),
         status=AccountStatus.ACTIVE,
         provider_health=ProviderHealth.UNKNOWN,
-        fallback_model_policy_json=request.fallback_model_policy.model_dump_json(),
+        fallback_model_policy_json=encode_policy(request.fallback_model_policy),
         priority=request.priority,
         egress_target_id=target_id,
         monthly_spend_limit_usd=request.monthly_spend_limit_usd,
@@ -100,11 +103,15 @@ def update_fallback(
     db: Session = Depends(get_db),  # noqa: B008
 ) -> OpenAIFallbackResponse:
     provider = _provider_or_404(db, provider_id)
-    changed_credentials = request.api_key is not None or request.base_url is not None
     base_url = openai_fallbacks.normalize_base_url(request.base_url or provider.base_url)
+    changed_credentials = request.api_key is not None or base_url != provider.base_url
     raw_key = request.api_key.strip() if request.api_key is not None else openai_fallbacks.api_key(provider)
     if request.fallback_model_policy is not None:
-        provider.fallback_model_policy_json = request.fallback_model_policy.model_dump_json()
+        provider.fallback_model_policy_json = encode_policy(
+            request.fallback_model_policy,
+            previous=provider.fallback_model_policy_json,
+            discovered=() if changed_credentials else openai_fallbacks.model_ids(provider) or (),
+        )
     if request.label is not None:
         provider.label = _clean_label(request.label)
     provider.base_url = base_url

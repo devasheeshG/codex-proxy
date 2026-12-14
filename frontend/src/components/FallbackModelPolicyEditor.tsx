@@ -1,90 +1,13 @@
 "use client";
 
-import { useState } from "react";
-import { Button, SelectMenu, TextInput } from "@/components/ui";
+import { useId, useState } from "react";
+import { TextInput } from "@/components/ui";
 import type { FallbackModelPolicy } from "@/lib/types";
 
 export const DEFAULT_FALLBACK_MODEL_POLICY: FallbackModelPolicy = {
     allowed_models: null,
     denied_models: [],
 };
-
-function ModelList({
-    label,
-    models,
-    value,
-    onChange,
-}: {
-    label: string;
-    models: string[];
-    value: string[];
-    onChange: (models: string[]) => void;
-}) {
-    const [input, setInput] = useState("");
-    const add = (text: string) => {
-        const ids = text
-            .toLowerCase()
-            .split(/[\s,]+/)
-            .filter(Boolean);
-        if (!ids.length) return;
-        onChange([...new Set([...value, ...ids])]);
-        setInput("");
-    };
-    const available = models.filter((model) => !value.includes(model));
-    return (
-        <div className="min-w-0 space-y-2">
-            <div className="text-fog-200 text-xs font-medium">{label}</div>
-            {value.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                    {value.map((id) => (
-                        <button
-                            key={id}
-                            type="button"
-                            aria-label={`Remove ${id} from ${label.toLowerCase()}`}
-                            onClick={() => onChange(value.filter((model) => model !== id))}
-                            className="border-ink-600 bg-ink-850 text-fog-200 hover:border-ink-500 max-w-full rounded border px-2 py-1 text-left font-mono text-xs break-all"
-                        >
-                            {id} <span aria-hidden>×</span>
-                        </button>
-                    ))}
-                </div>
-            )}
-            {available.length > 0 && (
-                <SelectMenu
-                    value=""
-                    ariaLabel={`Choose from ${label.toLowerCase()} options`}
-                    options={[
-                        { value: "", label: "Choose a model" },
-                        ...available.map((model) => ({ value: model, label: model })),
-                    ]}
-                    onChange={add}
-                />
-            )}
-            <div className="flex items-center gap-2">
-                <TextInput
-                    aria-label={`Model IDs for ${label.toLowerCase()}`}
-                    placeholder="Enter model IDs"
-                    className="min-w-0 flex-1"
-                    value={input}
-                    onChange={(event) => setInput(event.target.value)}
-                    onKeyDown={(event) => {
-                        if (event.key !== "Enter") return;
-                        event.preventDefault();
-                        add(input);
-                    }}
-                />
-                <Button
-                    type="button"
-                    variant="ghost"
-                    disabled={!input.trim()}
-                    onClick={() => add(input)}
-                >
-                    Add
-                </Button>
-            </div>
-        </div>
-    );
-}
 
 export function FallbackModelPolicyEditor({
     value,
@@ -95,37 +18,111 @@ export function FallbackModelPolicyEditor({
     onChange: (policy: FallbackModelPolicy) => void;
     models?: string[];
 }) {
+    const id = useId();
+    const [query, setQuery] = useState("");
+    const onlyListed = value.allowed_models !== null;
+    const selected = value.allowed_models ?? value.denied_models;
+    const available = [...new Set(models)].sort((a, b) => a.localeCompare(b));
+    const filter = query.trim().toLowerCase();
+    const visible = [...new Set([...available, ...selected])].filter((model) =>
+        model.toLowerCase().includes(filter),
+    );
+
+    function changeMode(allow: boolean) {
+        setQuery("");
+        onChange({ allowed_models: allow ? [] : null, denied_models: [] });
+    }
+
+    function toggle(model: string) {
+        const next = selected.includes(model)
+            ? selected.filter((item) => item !== model)
+            : [...selected, model];
+        onChange({
+            allowed_models: onlyListed ? next : null,
+            denied_models: onlyListed ? [] : next,
+        });
+    }
+
     return (
-        <fieldset className="border-ink-700 min-w-0 space-y-3 rounded-md border px-3 py-3">
-            <legend className="text-fog-200 px-1 text-sm font-medium">API fallback models</legend>
-            <label className="text-fog-200 flex items-center gap-2 text-sm">
-                <input
-                    type="checkbox"
-                    checked={value.allowed_models !== null}
-                    onChange={(event) =>
-                        onChange({ ...value, allowed_models: event.target.checked ? [] : null })
-                    }
-                    className="accent-brand-500 h-4 w-4"
-                />
-                Only allow listed models
-            </label>
-            <p className="text-fog-400 text-xs">
-                An empty allowlist blocks all models. Blocked models take precedence.
-            </p>
-            {value.allowed_models !== null && (
-                <ModelList
-                    label="Allowed models"
-                    models={models}
-                    value={value.allowed_models}
-                    onChange={(allowed_models) => onChange({ ...value, allowed_models })}
+        <fieldset className="border-ink-700 min-w-0 space-y-3 rounded-lg border p-3 sm:p-4">
+            <legend className="text-fog-100 px-1 text-sm font-medium">API fallback models</legend>
+            <div className="grid gap-2 sm:grid-cols-2">
+                {[
+                    { allow: true, label: "Only allow listed models" },
+                    { allow: false, label: "Block listed models" },
+                ].map(({ allow, label }) => (
+                    <label
+                        key={label}
+                        className="border-ink-700 bg-ink-900/60 text-fog-200 hover:border-ink-500 has-[:checked]:border-brand-500/60 has-[:checked]:bg-brand-500/10 flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium"
+                    >
+                        <input
+                            type="radio"
+                            name={id}
+                            checked={onlyListed === allow}
+                            onChange={() => changeMode(allow)}
+                            className="accent-brand-500 h-4 w-4 shrink-0"
+                        />
+                        {label}
+                    </label>
+                ))}
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+                <span id={`${id}-models`} className="text-fog-200 text-xs font-medium">
+                    {onlyListed ? "Allowed models" : "Blocked models"}
+                </span>
+                <span className="text-fog-400 font-mono text-xs tabular-nums">
+                    {selected.length} selected
+                </span>
+            </div>
+            {available.length > 8 && (
+                <TextInput
+                    aria-label="Filter fallback models"
+                    type="search"
+                    placeholder="Filter models"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                        if (event.key === "Enter") event.preventDefault();
+                    }}
                 />
             )}
-            <ModelList
-                label="Blocked models"
-                models={models}
-                value={value.denied_models}
-                onChange={(denied_models) => onChange({ ...value, denied_models })}
-            />
+            {visible.length > 0 ? (
+                <div
+                    role="group"
+                    aria-labelledby={`${id}-models`}
+                    className="border-ink-700 divide-ink-800 bg-ink-900/40 max-h-44 divide-y overflow-y-auto rounded-md border"
+                >
+                    {visible.map((model) => (
+                        <label
+                            key={model}
+                            className="text-fog-200 hover:bg-ink-800 flex cursor-pointer items-center gap-2 px-3 py-2 text-xs"
+                        >
+                            <input
+                                type="checkbox"
+                                checked={selected.includes(model)}
+                                onChange={() => toggle(model)}
+                                className="accent-brand-500 h-4 w-4 shrink-0"
+                            />
+                            <span className="min-w-0 flex-1 font-mono break-all">{model}</span>
+                            {!available.includes(model) && (
+                                <span className="text-fog-400">Previously saved</span>
+                            )}
+                        </label>
+                    ))}
+                </div>
+            ) : (
+                <p className="text-fog-400 text-xs">
+                    {filter ? "No models match your search." : "No model options available."}
+                </p>
+            )}
+            {selected.length === 0 && (
+                <p className="text-fog-400 text-xs">
+                    {onlyListed
+                        ? "No models can use this fallback."
+                        : "All eligible models can use this fallback."}
+                </p>
+            )}
         </fieldset>
     );
 }

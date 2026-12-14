@@ -449,7 +449,7 @@ export default function UsersPage() {
         try {
             setModelOptions(await api.userModelOptions());
         } catch {
-            // Model choices are optional; keep the editor usable with exact IDs.
+            // Keep the rest of the user form available if model options fail to load.
         }
     }, []);
 
