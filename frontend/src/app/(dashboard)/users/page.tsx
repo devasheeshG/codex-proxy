@@ -10,7 +10,11 @@ import { useCallback, useEffect, useState } from "react";
 import { Check, ChevronRight, KeyRound, ListChecks, Pencil, Search, Trash2 } from "lucide-react";
 import { api, API_BASE_URL, ApiError } from "@/lib/api";
 import { ApiKey, ReasoningLevel, RequestMode, User } from "@/lib/types";
-import type { Preset } from "@/lib/types";
+import type { FallbackModelPolicy, Preset } from "@/lib/types";
+import {
+    DEFAULT_FALLBACK_MODEL_POLICY,
+    FallbackModelPolicyEditor,
+} from "@/components/FallbackModelPolicyEditor";
 import {
     ModelAccessEditor,
     ModelRewritesEditor,
@@ -187,6 +191,7 @@ const REASONING_LEVELS: ReasoningLevel[] = [
 
 const PRESET_OVERRIDE_LABELS: Record<string, string> = {
     fallback_enabled: "API fallback overridden",
+    fallback_model_policy: "Fallback models overridden",
     allowed_models: "Models overridden",
     allowed_request_modes: "Request modes overridden",
     allowed_reasoning_levels: "Thinking levels overridden",
@@ -256,6 +261,8 @@ function UserPolicyFields({
     modelOptions,
     fallbackEnabled,
     onFallbackEnabled,
+    fallbackModelPolicy,
+    onFallbackModelPolicy,
     visible,
     allowedModels,
     onAllowedModels,
@@ -275,6 +282,8 @@ function UserPolicyFields({
     modelOptions: string[];
     fallbackEnabled: boolean;
     onFallbackEnabled: (value: boolean) => void;
+    fallbackModelPolicy: FallbackModelPolicy;
+    onFallbackModelPolicy: (value: FallbackModelPolicy) => void;
     visible?: string[];
     allowedModels: string[] | null;
     onAllowedModels: (value: string[] | null) => void;
@@ -304,6 +313,13 @@ function UserPolicyFields({
                     />
                     Allow API fallback providers
                 </label>
+            )}
+            {fallbackEnabled && show("fallback_model_policy") && (
+                <FallbackModelPolicyEditor
+                    value={fallbackModelPolicy}
+                    onChange={onFallbackModelPolicy}
+                    models={modelOptions}
+                />
             )}
             {show("allow_extended_context") && (
                 <label className="border-ink-700 bg-ink-900/50 text-fog-200 flex items-start gap-2.5 rounded-md border px-3 py-2.5 text-sm">
@@ -1345,6 +1361,9 @@ function CreateUserModal({
     const [name, setName] = useState("");
     const [priority, setPriority] = useState("1");
     const [fallbackEnabled, setFallbackEnabled] = useState(presets[0]?.fallback_enabled ?? false);
+    const [fallbackModelPolicy, setFallbackModelPolicy] = useState(
+        presets[0]?.fallback_model_policy ?? DEFAULT_FALLBACK_MODEL_POLICY,
+    );
     const [rate, setRate] = useState("");
     const [hourlyRate, setHourlyRate] = useState("");
     const [dailyRate, setDailyRate] = useState("");
@@ -1395,6 +1414,7 @@ function CreateUserModal({
                 ...(!presetId
                     ? {
                           fallback_enabled: fallbackEnabled,
+                          fallback_model_policy: fallbackModelPolicy,
                           allowed_models: allowedModels,
                           model_overrides: modelOverrides,
                           allowed_request_modes: requestModes,
@@ -1449,6 +1469,9 @@ function CreateUserModal({
                             const preset = presets.find((item) => item.id === value);
                             if (preset) {
                                 setFallbackEnabled(preset.fallback_enabled);
+                                setFallbackModelPolicy(
+                                    preset.fallback_model_policy ?? DEFAULT_FALLBACK_MODEL_POLICY,
+                                );
                                 setAllowedModels(preset.allowed_models);
                                 setModelOverrides(preset.model_overrides);
                                 setRequestModes(preset.allowed_request_modes);
@@ -1469,6 +1492,8 @@ function CreateUserModal({
                     <UserPolicyFields
                         fallbackEnabled={fallbackEnabled}
                         onFallbackEnabled={setFallbackEnabled}
+                        fallbackModelPolicy={fallbackModelPolicy}
+                        onFallbackModelPolicy={setFallbackModelPolicy}
                         modelOptions={modelOptions}
                         allowedModels={allowedModels}
                         onAllowedModels={setAllowedModels}
@@ -1599,6 +1624,9 @@ function EditUserModal({
     const [active, setActive] = useState(user.active);
     const [priority, setPriority] = useState(String(user.priority ?? 1));
     const [fallbackEnabled, setFallbackEnabled] = useState(user.fallback_enabled ?? false);
+    const [fallbackModelPolicy, setFallbackModelPolicy] = useState(
+        user.fallback_model_policy ?? DEFAULT_FALLBACK_MODEL_POLICY,
+    );
     const [rate, setRate] = useState(
         user.rate_limit_per_minute ? String(user.rate_limit_per_minute) : "",
     );
@@ -1682,6 +1710,9 @@ function EditUserModal({
                     : {}),
                 ...(shouldUseOverride("fallback_enabled")
                     ? { fallback_enabled: fallbackEnabled }
+                    : {}),
+                ...(shouldUseOverride("fallback_model_policy")
+                    ? { fallback_model_policy: fallbackModelPolicy }
                     : {}),
                 ...(shouldUseOverride("allowed_models") ? { allowed_models: allowedModels } : {}),
                 ...(shouldUseOverride("model_overrides")
@@ -1802,6 +1833,9 @@ function EditUserModal({
                             setOverrideFields([]);
                             if (preset) {
                                 setFallbackEnabled(preset.fallback_enabled);
+                                setFallbackModelPolicy(
+                                    preset.fallback_model_policy ?? DEFAULT_FALLBACK_MODEL_POLICY,
+                                );
                                 setAllowedModels(preset.allowed_models);
                                 setModelOverrides(preset.model_overrides);
                                 setRequestModes(preset.allowed_request_modes);
@@ -1827,6 +1861,7 @@ function EditUserModal({
                         {(
                             [
                                 ["fallback_enabled", "API fallback providers"],
+                                ["fallback_model_policy", "API fallback models"],
                                 ["allowed_models", "Allowed models"],
                                 ["allowed_request_modes", "Request modes"],
                                 ["allowed_reasoning_levels", "Thinking levels"],
@@ -1856,6 +1891,8 @@ function EditUserModal({
                     <UserPolicyFields
                         fallbackEnabled={fallbackEnabled}
                         onFallbackEnabled={setFallbackEnabled}
+                        fallbackModelPolicy={fallbackModelPolicy}
+                        onFallbackModelPolicy={setFallbackModelPolicy}
                         modelOptions={modelOptions}
                         visible={selectedPresetId ? overrideFields : undefined}
                         allowedModels={allowedModels}

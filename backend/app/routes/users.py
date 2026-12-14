@@ -218,6 +218,7 @@ def create_user(
         active=True,
         priority=request.priority,
         fallback_enabled=request.fallback_enabled,
+        fallback_model_policy_json=request.fallback_model_policy.model_dump_json(),
         rate_limit_per_minute=request.rate_limit_per_minute,
         rate_limit_per_hour=request.rate_limit_per_hour,
         rate_limit_per_day=request.rate_limit_per_day,
@@ -321,6 +322,9 @@ def update_user(
     if request.fallback_enabled is not None:
         user.fallback_enabled = request.fallback_enabled
         _track_policy_override(db, user, "fallback_enabled")
+    if request.fallback_model_policy is not None:
+        user.fallback_model_policy_json = request.fallback_model_policy.model_dump_json()
+        _track_policy_override(db, user, "fallback_model_policy")
     if request.rate_limit_per_minute is not None:
         user.rate_limit_per_minute = request.rate_limit_per_minute
     if request.rate_limit_per_hour is not None:

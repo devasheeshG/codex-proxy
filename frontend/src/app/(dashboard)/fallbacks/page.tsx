@@ -3,6 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Gauge, KeyRound, RefreshCw, ShieldCheck } from "lucide-react";
 import { api } from "@/lib/api";
+import {
+    DEFAULT_FALLBACK_MODEL_POLICY,
+    FallbackModelPolicyEditor,
+} from "@/components/FallbackModelPolicyEditor";
 import { AccountStatus, EgressTarget, OpenAIFallback, ProviderHealth } from "@/lib/types";
 import { formatDateTime, formatUsd } from "@/lib/format";
 import {
@@ -389,6 +393,9 @@ function FallbackModal({
     const [label, setLabel] = useState(provider?.label ?? "");
     const [baseUrl, setBaseUrl] = useState(provider?.base_url ?? DEFAULT_BASE_URL);
     const [apiKey, setApiKey] = useState("");
+    const [fallbackModelPolicy, setFallbackModelPolicy] = useState(
+        provider?.fallback_model_policy ?? DEFAULT_FALLBACK_MODEL_POLICY,
+    );
     const [spendLimit, setSpendLimit] = useState(
         provider?.monthly_spend_limit_usd?.toString() ?? "",
     );
@@ -416,6 +423,7 @@ function FallbackModal({
                           ? { clear_monthly_spend_limit: true }
                           : { monthly_spend_limit_usd: parsedLimit }),
                       priority: parsedPriority,
+                      fallback_model_policy: fallbackModelPolicy,
                       egress_target_id: egressTargetId || defaultEgressTargetId || null,
                   })
                 : await api.createFallback({
@@ -424,6 +432,7 @@ function FallbackModal({
                       api_key: apiKey.trim(),
                       monthly_spend_limit_usd: parsedLimit,
                       priority: parsedPriority,
+                      fallback_model_policy: fallbackModelPolicy,
                       egress_target_id: egressTargetId || defaultEgressTargetId || null,
                   });
             onDone(saved);
@@ -519,6 +528,10 @@ function FallbackModal({
                         />
                     </Field>
                 </div>
+                <FallbackModelPolicyEditor
+                    value={fallbackModelPolicy}
+                    onChange={setFallbackModelPolicy}
+                />
                 {error ? (
                     <div className="border-bad-500/30 bg-bad-500/10 text-bad-500 rounded-md border px-3 py-2 text-sm">
                         {error}

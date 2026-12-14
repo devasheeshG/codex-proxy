@@ -9,6 +9,8 @@ from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
+from app.utils.fallback_model_policy import FallbackModelPolicy
+
 from .base import AccountStatus, ProviderHealth
 
 
@@ -30,6 +32,7 @@ class OpenAIFallback(BaseModel):
     monthly_spend_usd: float
     monthly_spend_remaining_usd: Optional[float]
     monthly_spend_reset_at: datetime
+    fallback_model_policy: FallbackModelPolicy
     model_count: int
     model_catalog_refreshed_at: Optional[datetime]
     last_used_at: Optional[datetime]
@@ -38,6 +41,8 @@ class OpenAIFallback(BaseModel):
 
 class CreateOpenAIFallbackRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    fallback_model_policy: FallbackModelPolicy = Field(default_factory=FallbackModelPolicy)
 
     label: str = Field(min_length=1, max_length=200)
     base_url: HttpUrl
@@ -49,6 +54,8 @@ class CreateOpenAIFallbackRequest(BaseModel):
 
 class UpdateOpenAIFallbackRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    fallback_model_policy: Optional[FallbackModelPolicy] = None
 
     label: Optional[str] = Field(default=None, min_length=1, max_length=200)
     base_url: Optional[HttpUrl] = None

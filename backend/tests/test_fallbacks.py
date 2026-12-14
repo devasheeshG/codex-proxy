@@ -137,15 +137,24 @@ def test_proxy_uses_fallback_only_when_subscription_pool_cannot_serve(
         assert record.billed_cost_usd > 0
 
 
-@pytest.mark.parametrize(("slot_frees", "fallback_enabled"), [(True, True), (False, True), (False, False)])
+@pytest.mark.parametrize(
+    ("slot_frees", "fallback_enabled", "model_blocked"),
+    [(True, True, False), (False, True, False), (False, False, False), (False, True, True)],
+)
 @pytest.mark.respx(assert_all_called=False)
 def test_stream_recovery_waits_for_pool_before_fallback(
-    client, admin_headers, make_user, seed_account, monkeypatch, respx_mock, slot_frees, fallback_enabled
+    client, admin_headers, make_user, seed_account, monkeypatch, respx_mock, slot_frees, fallback_enabled, model_blocked
 ):
     _create(client, admin_headers)
     seed_account("stream-error")
     waiting_account = seed_account("busy-account")
     key = make_user("pool-wait-user", fallback_enabled=fallback_enabled)
+    if model_blocked:
+        from app.utils.postgres import UserDb
+
+        with SessionFactory.begin() as db:
+            db.query(UserDb).filter_by(name="pool-wait-user").one().fallback_model_policy_json = '{"denied_models":["gpt-6-sol"]}'
+    fallback_allowed = fallback_enabled and not model_blocked
     monkeypatch.setattr(proxy, "_SSE_PREFETCH_SECONDS", 0.02)
     monkeypatch.setattr(proxy.settings, "POOL_WAIT_TIMEOUT_SECONDS", 1)
     monkeypatch.setattr(proxy.settings, "POOL_WAIT_POLL_INTERVAL_SECONDS", 0.04)
@@ -190,10 +199,10 @@ def test_stream_recovery_waits_for_pool_before_fallback(
         lease.release()
 
     assert response.status_code == 200, response.text
-    assert ("response.completed" in response.text) == (slot_frees or fallback_enabled)
-    assert ("capacity_exhausted" in response.text) == (not slot_frees and not fallback_enabled)
+    assert ("response.completed" in response.text) == (slot_frees or fallback_allowed)
+    assert ("capacity_exhausted" in response.text) == (not slot_frees and not fallback_allowed)
     assert ": proxy waiting for capacity" in response.text
-    assert fallback.call_count == int(not slot_frees and fallback_enabled)
+    assert fallback.call_count == int(not slot_frees and fallback_allowed)
     assert pool.call_count == (2 if slot_frees else 1)
     with SessionFactory() as db:
         usage = db.query(UsageRecordDb).one()
@@ -351,3 +360,43 @@ def test_long_context_fallback_pricing_reconciles_old_cost_and_enforces_cap(clie
     assert next(item for item in providers if item["id"] == fallback["id"])["monthly_spend_usd"] == 1.215
     assert client.post("/api/v1/responses", headers=headers, json=payload).status_code == 503
     assert route.call_count == 1
+
+
+@pytest.mark.parametrize("block", ["neither", "provider", "user", "empty"])
+@pytest.mark.respx(assert_all_called=False)
+def test_fallback_model_policy_uses_effective_model(client, admin_headers, respx_mock, block):
+    effective, requested = "gpt-6-sol", "gpt-6-luna"
+    provider_policy = {"allowed_models": [effective], "denied_models": [effective] if block == "provider" else []}
+    provider = _create(client, admin_headers, fallback_model_policy={"allowed_models": []})
+    updated = client.put(f"/api/v1/fallbacks/{provider['id']}", headers=admin_headers, json={"fallback_model_policy": provider_policy})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["fallback"]["fallback_model_policy"] == provider_policy
+    user_policy = {
+        "allowed_models": [] if block == "empty" else [effective.upper(), effective],
+        "denied_models": [effective] if block == "user" else [],
+    }
+    created = client.post(
+        "/api/v1/users",
+        headers=admin_headers,
+        json={
+            "name": "restricted-fallback",
+            "fallback_enabled": True,
+            "fallback_model_policy": user_policy,
+            "model_overrides": {requested: effective},
+        },
+    )
+    assert created.status_code == 201, created.text
+    user = created.json()["user"]
+    assert user["fallback_model_policy"]["allowed_models"] == ([] if block == "empty" else [effective])
+    issued = client.post(f"/api/v1/users/{user['id']}/keys", headers=admin_headers, json={"label": "routing"})
+    headers = {"Authorization": "Bearer " + issued.json()["secret"]}
+    route = respx_mock.post("https://fallback.example/v1/responses").mock(
+        return_value=httpx.Response(200, content=_completed_sse(), headers={"content-type": "text/event-stream"})
+    )
+    response = client.post("/api/v1/responses", headers=headers, json={"model": requested, "input": "OK"})
+    if block == "neither":
+        assert response.status_code == 200, response.text
+        assert json.loads(route.calls[0].request.content)["model"] == effective
+    else:
+        assert response.status_code == 503, response.text
+        assert route.call_count == 0

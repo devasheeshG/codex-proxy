@@ -14,6 +14,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.utils import crypto, usage
+from app.utils.fallback_model_policy import read_policy
 from app.utils.models.api import AccountStatus, OpenAIFallback, ProviderHealth
 from app.utils.postgres import OpenAIFallbackDb, UsageRecordDb
 
@@ -128,7 +129,7 @@ def select_provider(
     for provider in providers:
         if provider.id in excluded:
             continue
-        if supports_model(provider, model) is False:
+        if not read_policy(provider.fallback_model_policy_json).allows(model) or supports_model(provider, model) is False:
             continue
         if not is_budget_available(db, provider):
             continue
@@ -185,6 +186,7 @@ def to_api(db: Session, provider: OpenAIFallbackDb) -> OpenAIFallback:
         monthly_spend_usd=round(spent, 6),
         monthly_spend_remaining_usd=None if limit is None else round(max(limit - spent, 0.0), 6),
         monthly_spend_reset_at=usage.month_reset_at(),
+        fallback_model_policy=read_policy(provider.fallback_model_policy_json),
         model_count=len(known_models or ()),
         model_catalog_refreshed_at=provider.model_catalog_refreshed_at,
         last_used_at=provider.last_used_at,

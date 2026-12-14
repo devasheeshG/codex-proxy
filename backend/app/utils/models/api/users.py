@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.model_catalog import configured_model_ids
 from app.utils import request_policy
+from app.utils.fallback_model_policy import FallbackModelPolicy, read_policy
 
 
 def _normalize_model_values(values):
@@ -67,6 +68,7 @@ class User(BaseModel):
     active: bool
     priority: int
     fallback_enabled: bool
+    fallback_model_policy: FallbackModelPolicy
     key_count: int
     rate_limit_per_minute: Optional[int]  # requests/min across all the user's keys; null/0 = unlimited
     rate_limit_per_hour: Optional[int]  # requests/hour across all keys; null/0 = unlimited
@@ -111,6 +113,7 @@ class User(BaseModel):
             active=user_db.active,
             priority=user_db.priority,
             fallback_enabled=user_db.fallback_enabled,
+            fallback_model_policy=read_policy(user_db.fallback_model_policy_json),
             key_count=key_count,
             rate_limit_per_minute=user_db.rate_limit_per_minute,
             rate_limit_per_hour=user_db.rate_limit_per_hour,
@@ -210,6 +213,7 @@ class CreateUserRequest(BaseModel):
     name: str
     priority: int = Field(default=1, ge=1, le=1000)
     fallback_enabled: bool = False
+    fallback_model_policy: FallbackModelPolicy = Field(default_factory=FallbackModelPolicy)
     rate_limit_per_minute: Optional[int] = Field(default=None, ge=0)  # null/0 = unlimited
     rate_limit_per_hour: Optional[int] = Field(default=None, ge=0)
     rate_limit_per_day: Optional[int] = Field(default=None, ge=0)
@@ -278,6 +282,7 @@ class UpdateUserRequest(BaseModel):
     active: Optional[bool] = None
     priority: Optional[int] = Field(default=None, ge=1, le=1000)
     fallback_enabled: Optional[bool] = None
+    fallback_model_policy: Optional[FallbackModelPolicy] = None
     rate_limit_per_minute: Optional[int] = Field(default=None, ge=0)
     rate_limit_per_hour: Optional[int] = Field(default=None, ge=0)
     rate_limit_per_day: Optional[int] = Field(default=None, ge=0)

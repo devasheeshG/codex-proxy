@@ -382,7 +382,13 @@ export interface ConsumeLimitResetResponse {
 
 // OpenAI-compatible pay-as-you-go fallbacks ---------------------------------
 
+export interface FallbackModelPolicy {
+    allowed_models: string[] | null;
+    denied_models: string[];
+}
+
 export interface OpenAIFallback {
+    fallback_model_policy: FallbackModelPolicy;
     id: string;
     label: string;
     base_url: string;
@@ -440,6 +446,7 @@ export type ReasoningLevel = "none" | "minimal" | "low" | "medium" | "high" | "x
 
 export interface Preset {
     fallback_enabled: boolean;
+    fallback_model_policy: FallbackModelPolicy;
     id: string;
     name: string;
     user_count: number;
@@ -458,6 +465,7 @@ export interface User {
     active: boolean;
     priority: number;
     fallback_enabled: boolean;
+    fallback_model_policy: FallbackModelPolicy;
     key_count: number;
     // requests/min across all the user's keys; null/0 = no user-level cap.
     rate_limit_per_minute: number | null;

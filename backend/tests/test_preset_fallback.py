@@ -49,6 +49,9 @@ def test_migration_preserves_existing_fallback_access_and_is_idempotent(client, 
     with engine.begin() as connection:
         connection.execute(text("UPDATE users SET preset_overrides_json = '[]' WHERE id = :id"), {"id": allowed["id"]})
         connection.execute(text("ALTER TABLE presets DROP COLUMN fallback_enabled"))
+        connection.execute(text("ALTER TABLE users DROP COLUMN fallback_model_policy_json"))
+        connection.execute(text("ALTER TABLE presets DROP COLUMN fallback_model_policy_json"))
+        connection.execute(text("ALTER TABLE openai_fallbacks DROP COLUMN fallback_model_policy_json"))
     sync_canonical_schema()
     sync_canonical_schema()
     users = {u["name"]: u for u in client.get("/api/v1/users", headers=admin_headers).json()["users"]}
@@ -56,3 +59,29 @@ def test_migration_preserves_existing_fallback_access_and_is_idempotent(client, 
     assert users["legacy-allowed"]["preset_overrides"] == ["fallback_enabled"]
     assert users["legacy-blocked"]["fallback_enabled"] is False
     assert users["legacy-blocked"]["preset_overrides"] == []
+
+
+def test_model_policy_inherits_and_preserves_user_override(client, admin_headers):
+    initial = {"allowed_models": ["model-a"], "denied_models": []}
+    payload = {"name": "Model access", "fallback_enabled": True, "fallback_model_policy": initial}
+    created = client.post("/api/v1/presets", headers=admin_headers, json=payload)
+    assert created.status_code == 201, created.text
+    preset = created.json()
+    user = client.post("/api/v1/users", headers=admin_headers, json={"name": "inherits-models", "preset_id": preset["id"]}).json()["user"]
+    assert user["fallback_model_policy"] == initial
+    user_path = f"/api/v1/users/{user['id']}"
+    preset_path = f"/api/v1/presets/{preset['id']}"
+    override = {"allowed_models": None, "denied_models": ["model-a"]}
+    updated = client.put(user_path, headers=admin_headers, json={"fallback_model_policy": override}).json()["user"]
+    assert updated["fallback_model_policy"] == override
+    assert updated["preset_overrides"] == ["fallback_model_policy"]
+    next_policy = {"allowed_models": ["model-b"], "denied_models": []}
+    result = client.put(preset_path, headers=admin_headers, json={**payload, "fallback_model_policy": next_policy})
+    assert result.status_code == 200, result.text
+    result = client.put(preset_path, headers=admin_headers, json={"name": "Renamed", "fallback_enabled": True})
+    assert result.json()["fallback_model_policy"] == next_policy
+    stored = client.get("/api/v1/users", headers=admin_headers).json()["users"][0]
+    assert stored["fallback_model_policy"] == override
+    reset = client.delete(user_path + "/preset-overrides/fallback_model_policy", headers=admin_headers).json()["user"]
+    assert reset["fallback_model_policy"] == next_policy
+    assert reset["preset_overrides"] == []

@@ -39,6 +39,7 @@ from app.utils import (
     usage,
     warmup,
 )
+from app.utils.fallback_model_policy import user_allows_fallback
 from app.utils.models.api import AccountStatus, ProviderHealth
 from app.utils.postgres import AccountDb, ApiKeyDb, OpenAIFallbackDb, ProxyEventDb, UserDb, get_db, get_db_cm
 
@@ -2145,7 +2146,7 @@ async def proxy_responses(
     # Pay-as-you-go credentials are true fallbacks: they are considered only
     # after every eligible ChatGPT subscription account has failed or exhausted.
     excluded_fallbacks: Set[uuid.UUID] = set()
-    fallback_attempts = db.query(OpenAIFallbackDb).count() if user.fallback_enabled else 0
+    fallback_attempts = db.query(OpenAIFallbackDb).count() if user_allows_fallback(user, request_model) else 0
     for _ in range(fallback_attempts):
         if response is not None:
             break
@@ -2610,7 +2611,7 @@ async def proxy_responses(
                                 await asyncio.sleep(delay)
                                 excluded.clear()
                                 continue
-                            if user.fallback_enabled:
+                            if user_allows_fallback(user, request_model):
                                 next_fallback = openai_fallbacks.select_provider(db, excluded_fallbacks, model=pool_model)
                         if next_account is None and next_fallback is None:
                             break
