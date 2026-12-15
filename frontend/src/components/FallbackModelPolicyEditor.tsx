@@ -24,8 +24,8 @@ export function FallbackModelPolicyEditor({
     const selected = value.allowed_models ?? value.denied_models;
     const available = [...new Set(models)].sort((a, b) => a.localeCompare(b));
     const filter = query.trim().toLowerCase();
-    const visible = [...new Set([...available, ...selected])].filter((model) =>
-        model.toLowerCase().includes(filter),
+    const visible = available.filter(
+        (model) => !selected.includes(model) && model.toLowerCase().includes(filter),
     );
 
     function changeMode(allow: boolean) {
@@ -75,6 +75,30 @@ export function FallbackModelPolicyEditor({
                     {selected.length} selected
                 </span>
             </div>
+            {selected.length > 0 && (
+                <div
+                    role="group"
+                    aria-label="Selected fallback models"
+                    className="flex flex-wrap gap-1.5"
+                >
+                    {[...selected]
+                        .sort((a, b) => a.localeCompare(b))
+                        .map((model) => (
+                            <button
+                                key={model}
+                                type="button"
+                                aria-label={`Remove ${model} from selection`}
+                                onClick={() => toggle(model)}
+                                className="border-brand-500/40 bg-brand-500/10 text-fog-100 hover:bg-brand-500/20 inline-flex max-w-full items-center gap-2 rounded-md border px-2.5 py-1 font-mono text-xs"
+                            >
+                                <span className="min-w-0 break-all">{model}</span>
+                                <span aria-hidden className="shrink-0">
+                                    ×
+                                </span>
+                            </button>
+                        ))}
+                </div>
+            )}
             {available.length > 8 && (
                 <TextInput
                     aria-label="Filter fallback models"
@@ -94,26 +118,25 @@ export function FallbackModelPolicyEditor({
                     className="border-ink-700 divide-ink-800 bg-ink-900/40 max-h-44 divide-y overflow-y-auto rounded-md border"
                 >
                     {visible.map((model) => (
-                        <label
+                        <button
                             key={model}
-                            className="text-fog-200 hover:bg-ink-800 flex cursor-pointer items-center gap-2 px-3 py-2 text-xs"
+                            type="button"
+                            aria-label={`Add ${model} to selection`}
+                            onClick={() => toggle(model)}
+                            className="text-fog-200 hover:bg-ink-800 flex w-full items-center gap-2 px-3 py-2 text-left text-xs"
                         >
-                            <input
-                                type="checkbox"
-                                checked={selected.includes(model)}
-                                onChange={() => toggle(model)}
-                                className="accent-brand-500 h-4 w-4 shrink-0"
-                            />
+                            <span aria-hidden className="text-fog-400 w-4 shrink-0 text-center">
+                                +
+                            </span>
                             <span className="min-w-0 flex-1 font-mono break-all">{model}</span>
-                            {!available.includes(model) && (
-                                <span className="text-fog-400">Previously saved</span>
-                            )}
-                        </label>
+                        </button>
                     ))}
                 </div>
             ) : (
                 <p className="text-fog-400 text-xs">
-                    {filter ? "No models match your search." : "No model options available."}
+                    {filter
+                        ? "No additional models match your search."
+                        : "No additional models available."}
                 </p>
             )}
             {selected.length === 0 && (
