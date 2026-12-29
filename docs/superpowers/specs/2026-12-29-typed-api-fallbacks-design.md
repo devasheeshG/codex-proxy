@@ -22,7 +22,7 @@ third party, an Azure resource or a Bedrock account can all serve requests when 
 
 ## Behaviour
 - `model_map` = client model -> upstream model or deployment. Non-empty means the provider serves only those.
-- Azure and Bedrock (Responses): `instructions` moves to a leading developer message, or nothing is cached.
+- OpenAI, Azure and Bedrock (Responses): `instructions` moves to a leading developer message, or nothing is cached.
 - Health check: mapped providers send a small generation per mapped model; they never call `/models`.
 - Usage is priced under the client model name, so spend caps work with `global.*` IDs and deployment names.
 - Azure and Bedrock requests never carry `service_tier` or `speed`.
@@ -40,4 +40,4 @@ IAM access-key (SigV4) auth, Entra ID auth, live Claude calls on Azure (would be
 - [x] codex-proxy frontend
 - [x] claude-code-proxy port
 - [x] end-to-end with real codex and claude CLIs
-- [ ] push and blue-green deploy, relay restart in a quiet window (ETA 15 min)
+- [x] push and blue-green deploy, relay restart in a quiet window

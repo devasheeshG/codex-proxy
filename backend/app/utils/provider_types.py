@@ -17,6 +17,8 @@ BEDROCK = "bedrock"
 PROVIDER_TYPES = (OPENAI, COMPATIBLE, AZURE, BEDROCK)
 # Neither cloud lists what a key can actually call, so the admin names the models.
 MAPPED_TYPES = frozenset({AZURE, BEDROCK})
+# Verified not to cache `instructions`. Third-party gateways may not accept a developer role, so they are left alone.
+_INLINE_INSTRUCTIONS_TYPES = frozenset({OPENAI, AZURE, BEDROCK})
 
 _OPENAI_BASE_URL = "https://api.openai.com/v1"
 _AZURE_HOSTS = (".openai.azure.com", ".services.ai.azure.com", ".cognitiveservices.azure.com")
@@ -104,7 +106,7 @@ def request_headers(provider_type: str, incoming: Mapping[str, str], api_key: st
 
 
 def _inline_instructions(payload: dict) -> None:
-    """Azure and Bedrock never cache `instructions`, but do cache the same text sent as a developer message."""
+    """OpenAI, Azure and Bedrock skip `instructions` when caching, but cache the same text as a developer message."""
     instructions = payload.get("instructions")
     items = payload.get("input")
     if not isinstance(instructions, str) or not instructions or not isinstance(items, (str, list)):
@@ -119,7 +121,8 @@ def _inline_instructions(payload: dict) -> None:
 def adapt_body(provider_type: str, body: bytes, model_map: Mapping[str, str], *, inline_instructions: bool = False) -> tuple[bytes, Optional[str]]:
     """Return the body to send and, when the model was renamed, the client's model name for billing."""
     cloud = provider_type in MAPPED_TYPES
-    if not cloud and not model_map:
+    inline = inline_instructions and provider_type in _INLINE_INSTRUCTIONS_TYPES
+    if not cloud and not model_map and not inline:
         return body, None
     try:
         payload = json.loads(body)
@@ -138,8 +141,8 @@ def adapt_body(provider_type: str, body: bytes, model_map: Mapping[str, str], *,
         # Premium tiers cost more than the ledger prices, and Bedrock IAM denies them outright.
         payload.pop("service_tier", None)
         payload.pop("speed", None)
-        if inline_instructions:
-            _inline_instructions(payload)
+    if inline:
+        _inline_instructions(payload)
     return json.dumps(payload, separators=(",", ":")).encode(), billed
 
 

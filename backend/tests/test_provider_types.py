@@ -268,15 +268,17 @@ async def test_relay_resolves_only_public_addresses(address, public):
 
 
 @pytest.mark.parametrize("items", ["hi", [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}]])
-def test_cloud_instructions_become_a_cacheable_developer_message(items):
+def test_instructions_become_a_cacheable_developer_message(items):
     body = json.dumps({"model": "m", "instructions": "long rules", "input": items}).encode()
 
     sent = json.loads(provider_types.adapt_body("azure", body, {}, inline_instructions=True)[0])
 
     assert "instructions" not in sent
+    assert "instructions" not in json.loads(provider_types.adapt_body("openai", body, {}, inline_instructions=True)[0])
     assert [item["role"] for item in sent["input"]] == ["developer", "user"]
     assert sent["input"][0]["content"][0]["text"] == "long rules"
-    for untouched in (provider_types.adapt_body("azure", body, {})[0], provider_types.adapt_body("openai", body, {}, inline_instructions=True)[0]):
+    third_party = provider_types.adapt_body("openai_compatible", body, {}, inline_instructions=True)[0]
+    for untouched in (provider_types.adapt_body("azure", body, {})[0], third_party):
         assert json.loads(untouched)["instructions"] == "long rules"
 
 
