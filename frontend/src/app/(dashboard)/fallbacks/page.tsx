@@ -60,9 +60,43 @@ function railTone(provider: OpenAIFallback): string {
     return provider.provider_health === "HEALTHY" ? "bg-good-500" : "bg-warn-500";
 }
 
-function spendFraction(provider: OpenAIFallback): number | null {
-    if (!provider.monthly_spend_limit_usd) return null;
-    return provider.monthly_spend_usd / provider.monthly_spend_limit_usd;
+// A bar only means something against a cap. Without one, show the figure in the same height.
+function SpendPanel({ provider }: { provider: OpenAIFallback }) {
+    const limit = provider.monthly_spend_limit_usd;
+    const spent = formatUsd(provider.monthly_spend_usd);
+    const resets = <span>Resets {formatDateTime(provider.monthly_spend_reset_at)}</span>;
+
+    return (
+        <div className="border-ink-700 bg-ink-900/55 mt-5 rounded-lg border p-4">
+            {limit ? (
+                <>
+                    <UsageBar
+                        label="Monthly spend cap"
+                        fraction={provider.monthly_spend_usd / limit}
+                    />
+                    <div className="text-fog-400 mt-2 flex flex-wrap justify-between gap-2 text-xs">
+                        <span>
+                            {spent} used of {formatUsd(limit)}
+                        </span>
+                        {resets}
+                    </div>
+                </>
+            ) : (
+                <div className="flex min-h-[3.125rem] flex-col justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="text-fog-400 text-xs">Spent this month</span>
+                        <span className="text-fog-100 font-mono text-base tabular-nums">
+                            {spent}
+                        </span>
+                    </div>
+                    <div className="text-fog-400 flex flex-wrap justify-between gap-2 text-xs">
+                        <span>No spend cap</span>
+                        {resets}
+                    </div>
+                </div>
+            )}
+        </div>
+    );
 }
 
 function egressTargetLabel(provider: OpenAIFallback, targets: EgressTarget[]): string {
@@ -462,29 +496,7 @@ export default function FallbacksPage() {
                                                         />
                                                     </div>
 
-                                                    <div className="border-ink-700 bg-ink-900/55 mt-5 rounded-lg border p-4">
-                                                        <UsageBar
-                                                            label="Monthly spend cap"
-                                                            fraction={spendFraction(provider)}
-                                                        />
-                                                        <div className="text-fog-400 mt-2 flex flex-wrap justify-between gap-2 text-xs">
-                                                            <span>
-                                                                {formatUsd(
-                                                                    provider.monthly_spend_usd,
-                                                                )}{" "}
-                                                                used
-                                                                {provider.monthly_spend_limit_usd
-                                                                    ? ` of ${formatUsd(provider.monthly_spend_limit_usd)}`
-                                                                    : " · no cap"}
-                                                            </span>
-                                                            <span>
-                                                                Resets{" "}
-                                                                {formatDateTime(
-                                                                    provider.monthly_spend_reset_at,
-                                                                )}
-                                                            </span>
-                                                        </div>
-                                                    </div>
+                                                    <SpendPanel provider={provider} />
 
                                                     <dl className="text-fog-400 mt-4 grid grid-cols-2 gap-x-4 gap-y-3 pl-2 text-xs">
                                                         <div>

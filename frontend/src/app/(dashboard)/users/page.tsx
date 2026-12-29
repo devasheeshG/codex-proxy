@@ -21,7 +21,7 @@ import {
     ModelRulesEditor,
     PresetsPanel,
 } from "@/components/presets-panel";
-import { formatDateTime, formatNumber, formatTokens, formatUsd } from "@/lib/format";
+import { formatDateTime, formatNumber, formatTokens } from "@/lib/format";
 import {
     Badge,
     Button,
@@ -39,6 +39,7 @@ import {
     StatusToggle,
     TextInput,
 } from "@/components/ui";
+import { UserUsage } from "@/components/UserUsage";
 
 // Parse an optional non-negative integer limit field; blank -> null (no limit).
 function parseLimitInput(value: string): number | null {
@@ -117,64 +118,6 @@ function LimitBadges({ rate, budget }: { rate: number | null; budget: number | n
             {rate ? <Badge tone="neutral">{formatNumber(rate)}/min</Badge> : null}
             {budget ? <Badge tone="neutral">{formatTokens(budget)} tok/mo</Badge> : null}
         </span>
-    );
-}
-
-function BudgetBar({ used, budget }: { used: number; budget: number | null }) {
-    if (!budget || budget <= 0) return null;
-    const percentage = Math.min(Math.max(used / budget, 0), 1);
-    return (
-        <div className="bg-ink-700 mt-2 h-1.5 overflow-hidden rounded-full">
-            <div
-                className={`h-full rounded-full transition-all ${percentage >= 0.9 ? "bg-bad-500" : percentage >= 0.7 ? "bg-warn-500" : "bg-brand-500"}`}
-                style={{ width: `${percentage * 100}%` }}
-            />
-        </div>
-    );
-}
-
-function MonthlyUsage({ user }: { user: User }) {
-    const tokensUsed = Math.max(0, user.monthly_tokens_used);
-    const spendUsed = Math.max(0, user.monthly_spend_usd);
-    return (
-        <div className="border-ink-700 bg-ink-900/45 mt-4 rounded-lg border p-4">
-            <div className="flex items-center justify-between gap-3">
-                <div className="text-fog-200 text-sm font-medium">This month</div>
-                <div className="text-fog-400 text-xs">
-                    Resets {formatDateTime(user.monthly_reset_at)}
-                </div>
-            </div>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <div className="bg-ink-950/35 rounded-md p-3">
-                    <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-fog-400 text-[11px] tracking-wider uppercase">
-                            Tokens
-                        </span>
-                        <span className="text-fog-100 font-mono text-sm font-semibold tabular-nums">
-                            {formatTokens(tokensUsed)}
-                            {user.monthly_token_budget
-                                ? ` / ${formatTokens(user.monthly_token_budget)}`
-                                : ""}
-                        </span>
-                    </div>
-                    <BudgetBar used={tokensUsed} budget={user.monthly_token_budget} />
-                </div>
-                <div className="bg-ink-950/35 rounded-md p-3">
-                    <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-fog-400 text-[11px] tracking-wider uppercase">
-                            Spend
-                        </span>
-                        <span className="text-fog-100 font-mono text-sm font-semibold tabular-nums">
-                            {formatUsd(spendUsed)}
-                            {user.monthly_spend_budget_usd
-                                ? ` / ${formatUsd(user.monthly_spend_budget_usd)}`
-                                : ""}
-                        </span>
-                    </div>
-                    <BudgetBar used={spendUsed} budget={user.monthly_spend_budget_usd} />
-                </div>
-            </div>
-        </div>
     );
 }
 
@@ -799,57 +742,7 @@ export default function UsersPage() {
                                                                     />
                                                                 </div>
 
-                                                                {/* Stats row */}
-                                                                <div className="bg-ink-700 mt-4 grid gap-px overflow-hidden rounded-lg sm:grid-cols-2 lg:grid-cols-2">
-                                                                    <div className="bg-ink-900 px-4 py-3">
-                                                                        <div className="text-fog-100 font-mono text-base font-semibold tracking-tight tabular-nums">
-                                                                            {formatTokens(
-                                                                                user.total_tokens,
-                                                                            )}
-                                                                            {user.lifetime_token_budget
-                                                                                ? ` / ${formatTokens(user.lifetime_token_budget)}`
-                                                                                : ""}
-                                                                        </div>
-                                                                        <div className="text-fog-400 mt-0.5 text-[11px] tracking-wider uppercase">
-                                                                            All-time tokens
-                                                                        </div>
-                                                                    </div>
-                                                                    <div className="bg-ink-900 px-4 py-3">
-                                                                        <div className="text-fog-100 font-mono text-base font-semibold tracking-tight tabular-nums">
-                                                                            {formatUsd(
-                                                                                user.total_spend_usd,
-                                                                            )}
-                                                                            {user.lifetime_spend_budget_usd
-                                                                                ? ` / ${formatUsd(user.lifetime_spend_budget_usd)}`
-                                                                                : ""}
-                                                                        </div>
-                                                                        <div className="text-fog-400 mt-0.5 text-[11px] tracking-wider uppercase">
-                                                                            All-time spend
-                                                                        </div>
-                                                                    </div>
-                                                                    <div className="bg-ink-900 px-4 py-3">
-                                                                        <div className="text-fog-100 font-mono text-base font-semibold tracking-tight tabular-nums">
-                                                                            {formatNumber(
-                                                                                user.total_requests,
-                                                                            )}
-                                                                        </div>
-                                                                        <div className="text-fog-400 mt-0.5 text-[11px] tracking-wider uppercase">
-                                                                            Requests
-                                                                        </div>
-                                                                    </div>
-                                                                    <div className="bg-ink-900 px-4 py-3">
-                                                                        <div className="text-fog-100 font-mono text-base font-semibold tracking-tight tabular-nums">
-                                                                            {formatDateTime(
-                                                                                user.last_used_at,
-                                                                            )}
-                                                                        </div>
-                                                                        <div className="text-fog-400 mt-0.5 text-[11px] tracking-wider uppercase">
-                                                                            Last used
-                                                                        </div>
-                                                                    </div>
-                                                                </div>
-
-                                                                <MonthlyUsage user={user} />
+                                                                <UserUsage user={user} />
 
                                                                 {/* Keys toggle + actions */}
                                                                 <div className="border-ink-700 mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-3.5">
