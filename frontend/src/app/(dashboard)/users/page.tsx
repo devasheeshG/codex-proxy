@@ -678,8 +678,8 @@ export default function UsersPage() {
                                                         <div className="min-w-0 flex-1">
                                                             <div className="p-5 sm:p-6">
                                                                 {/* Header: name + limits + active toggle */}
-                                                                <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
-                                                                    <div className="min-w-0">
+                                                                <div className="flex items-start justify-between gap-4">
+                                                                    <div className="min-w-0 flex-1">
                                                                         <div className="flex flex-wrap items-center gap-2">
                                                                             {selectionMode ? (
                                                                                 <button
@@ -728,18 +728,22 @@ export default function UsersPage() {
                                                                             )}
                                                                         </div>
                                                                     </div>
-                                                                    <StatusToggle
-                                                                        on={user.active}
-                                                                        busy={busy}
-                                                                        onClick={() =>
-                                                                            void toggleActive(user)
-                                                                        }
-                                                                        srLabel={
-                                                                            user.active
-                                                                                ? "Deactivate user"
-                                                                                : "Activate user"
-                                                                        }
-                                                                    />
+                                                                    <div className="shrink-0">
+                                                                        <StatusToggle
+                                                                            on={user.active}
+                                                                            busy={busy}
+                                                                            onClick={() =>
+                                                                                void toggleActive(
+                                                                                    user,
+                                                                                )
+                                                                            }
+                                                                            srLabel={
+                                                                                user.active
+                                                                                    ? "Deactivate user"
+                                                                                    : "Activate user"
+                                                                            }
+                                                                        />
+                                                                    </div>
                                                                 </div>
 
                                                                 <UserUsage user={user} />
