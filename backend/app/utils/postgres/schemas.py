@@ -298,6 +298,8 @@ class OpenAIFallbackDb(DatabaseBase):
     id = Column(UUID(as_uuid=True), nullable=False)
     label = Column(VARCHAR(200), nullable=False)
     base_url = Column(VARCHAR(2048), nullable=False)
+    provider_type = Column(VARCHAR(32), nullable=False, default="openai_compatible", server_default="openai_compatible")
+    model_map_json = Column(Text, nullable=True)  # Client model -> upstream model or deployment.
     api_key_enc = Column(Text, nullable=False)
     credential_hash = Column(VARCHAR(64), nullable=False)
     key_hint = Column(VARCHAR(32), nullable=False)

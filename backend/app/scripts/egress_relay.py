@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -44,6 +45,23 @@ def _target_host_allowed(host: str, allowed_hosts: tuple[str, ...]) -> bool:
         if normalized == allowed:
             return True
     return False
+
+
+def _grant_matches(token: str, host: str, grant: str) -> bool:
+    expected = hmac.new(token.encode(), f"egress-host:{host.rstrip('.').lower()}".encode(), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(grant.encode("utf-8", "replace"), expected.encode())
+
+
+async def _public_address(host: str) -> str | None:
+    """Resolve once and connect to that address; refuse anything that is not on the public internet."""
+    try:
+        found = await asyncio.get_running_loop().getaddrinfo(host, 443, family=socket.AF_INET, type=socket.SOCK_STREAM)
+    except OSError:
+        return None
+    addresses = [item[4][0] for item in found]
+    if not addresses or not all(ipaddress.ip_address(address).is_global for address in addresses):
+        return None
+    return addresses[0]
 
 
 def _parse_targets(raw_json: str) -> tuple[RelayTarget, ...]:
@@ -144,6 +162,7 @@ async def _handle_proxy(
     allowed_hosts: tuple[str, ...],
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
+    grant_token: str = "",
 ) -> None:
     peer = writer.get_extra_info("peername")
     upstream_writer: asyncio.StreamWriter | None = None
@@ -153,12 +172,15 @@ async def _handle_proxy(
         if not hmac.compare_digest(headers.get("proxy-authorization", ""), expected_auth):
             await _respond(writer, 407, "Proxy Authentication Required")
             return
-        if port != 443 or not _target_host_allowed(host, allowed_hosts):
+        address: str | None = host if _target_host_allowed(host, allowed_hosts) else None
+        if address is None and grant_token and _grant_matches(grant_token, host, headers.get("x-egress-grant", "")):
+            address = await _public_address(host)
+        if port != 443 or address is None:
             await _respond(writer, 403, "Forbidden")
             return
         try:
             upstream_reader, upstream_writer = await asyncio.wait_for(
-                asyncio.open_connection(host, port, local_addr=(target.source_ip, 0)),
+                asyncio.open_connection(address, port, local_addr=(target.source_ip, 0)),
                 CONNECT_TIMEOUT_SECONDS,
             )
         except (OSError, asyncio.TimeoutError):
@@ -249,6 +271,7 @@ async def run() -> None:
                 allowed_hosts,
                 reader,
                 writer,
+                token,
             ),
             listen_host,
             target.listen_port,

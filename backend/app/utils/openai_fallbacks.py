@@ -13,7 +13,7 @@ from urllib.parse import urlsplit, urlunsplit
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.utils import crypto, usage
+from app.utils import crypto, provider_types, usage
 from app.utils.fallback_model_policy import read_policy
 from app.utils.models.api import AccountStatus, OpenAIFallback, ProviderHealth
 from app.utils.postgres import OpenAIFallbackDb, UsageRecordDb
@@ -50,6 +50,14 @@ def endpoint(provider: OpenAIFallbackDb, path: str) -> str:
     return f"{provider.base_url.rstrip('/')}/{path.lstrip('/')}"
 
 
+def host(provider: OpenAIFallbackDb) -> str:
+    return urlsplit(provider.base_url).hostname or ""
+
+
+def model_map(provider: OpenAIFallbackDb) -> dict[str, str]:
+    return provider_types.decode_model_map(provider.model_map_json)
+
+
 def monthly_spend(db: Session, provider_id: uuid.UUID) -> float:
     value = (
         db.query(func.coalesce(func.sum(usage.record_cost_expr()), 0.0))
@@ -68,6 +76,9 @@ def is_budget_available(db: Session, provider: OpenAIFallbackDb) -> bool:
 
 
 def model_ids(provider: OpenAIFallbackDb) -> Optional[Set[str]]:
+    mapped = model_map(provider)
+    if mapped:
+        return set(mapped)
     if not provider.model_catalog_json:
         return None
     try:
@@ -173,6 +184,9 @@ def to_api(db: Session, provider: OpenAIFallbackDb) -> OpenAIFallback:
     return OpenAIFallback(
         id=provider.id,
         label=provider.label,
+        provider_type=provider.provider_type,
+        model_map=model_map(provider),
+        region=provider_types.region_of(provider.base_url),
         base_url=provider.base_url,
         key_hint=provider.key_hint,
         status=provider.status,

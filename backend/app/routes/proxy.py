@@ -32,6 +32,7 @@ from app.utils import (
     notifications,
     openai_fallbacks,
     provider_health,
+    provider_types,
     request_context,
     request_policy,
     rotation,
@@ -1071,8 +1072,15 @@ async def _send_candidate(
 
 def _fallback_headers(incoming: Mapping[str, str], provider: OpenAIFallbackDb) -> Dict[str, str]:
     headers = {key: value for key, value in incoming.items() if key.lower() not in _STRIP_REQUEST_HEADERS}
-    headers["Authorization"] = f"Bearer {openai_fallbacks.api_key(provider)}"
-    return headers
+    return provider_types.request_headers(provider.provider_type, headers, openai_fallbacks.api_key(provider))
+
+
+def _billed(usage_obj: usage.Usage, response: httpx.Response) -> usage.Usage:
+    """Price and report a renamed model under the client's name, so spend caps still see it."""
+    model = response.extensions.get("proxy_billing_model")
+    if model:
+        usage_obj.model = model
+    return usage_obj
 
 
 async def _send_fallback_candidate(
@@ -1090,14 +1098,23 @@ async def _send_fallback_candidate(
     url = openai_fallbacks.endpoint(provider, upstream_path)
     if request.url.query:
         url = f"{url}?{request.url.query}"
-    upstream_request = connection.client.build_request(
-        request.method,
-        url,
-        headers=_fallback_headers(request.headers, provider),
-        content=body,
+    content, billing_model = provider_types.adapt_body(
+        provider.provider_type, body, openai_fallbacks.model_map(provider), inline_instructions=upstream_path == "/responses"
     )
+    headers = _fallback_headers(request.headers, provider)
+
+    async def send(payload: bytes) -> httpx.Response:
+        upstream_request = connection.client.build_request(request.method, url, headers=headers, content=payload)
+        return await _prepare_candidate(await connection.client.send(upstream_request, stream=True))
+
     try:
-        candidate = await _prepare_candidate(await connection.client.send(upstream_request, stream=True))
+        candidate = await send(content)
+        if candidate.status_code == 400:
+            error = (await candidate.aread()).decode(errors="replace")
+            retry = provider_types.without_foreign_reasoning(content, error)
+            if retry is not None:
+                await candidate.aclose()
+                candidate = await send(retry)
     except BaseException:
         with anyio.CancelScope(shield=True):
             try:
@@ -1119,6 +1136,7 @@ async def _send_fallback_candidate(
 
     candidate.aclose = close_with_lease
     candidate.extensions["proxy_egress_target"] = connection.target
+    candidate.extensions["proxy_billing_model"] = billing_model
     return candidate
 
 
@@ -1167,6 +1185,7 @@ async def _send_fallback_with_egress(
     connection = egress.get_pool().acquire(
         provider.egress_target_id,
         priority=getattr(connection_request.state, "user_priority", 1),
+        grant_host=openai_fallbacks.host(provider),
     )
     try:
         return await _send_fallback_candidate(
@@ -2233,6 +2252,24 @@ async def proxy_responses(
             )
             continue
 
+        if candidate.status_code in {400, 401, 404}:
+            error = (await candidate.aread()).decode(errors="replace")
+            unknown = provider_types.is_unknown_model(candidate.status_code, error)
+            denied = candidate.status_code == 401 and provider_types.is_permission_denial(error)
+            if unknown or denied:
+                await candidate.aclose()
+                excluded_fallbacks.add(fallback.id)
+                model_rejected = True
+                _emit_event(
+                    request,
+                    "fallback.error",
+                    user_id=user.id,
+                    api_key_id=key.id,
+                    fallback_provider_id=fallback.id,
+                    status_code=candidate.status_code,
+                    message="Provider does not offer or permit this model",
+                )
+                continue
         if candidate.status_code == 401:
             await candidate.aclose()
             openai_fallbacks.mark_invalid(
@@ -2386,6 +2423,7 @@ async def proxy_responses(
                 "status": terminal_response.get("status") or ("failed" if terminal_response.get("error") else "completed"),
             }
         _emit_stream_outcome(request, accumulator, True, key.user_id, key.id, chosen_id, chosen_fallback_id, response_status)
+        parsed_usage = _billed(parsed_usage, response)
         _record_usage_safe(
             key.user_id,
             key.id,
@@ -2468,7 +2506,7 @@ async def proxy_responses(
                 _emit_stream_outcome(request, accumulator, finished, key.user_id, key.id, chosen_id, chosen_fallback_id, response_status)
                 # Persist observed usage before asynchronous transport cleanup.
                 try:
-                    captured = accumulator.result()
+                    captured = _billed(accumulator.result(), response)
                     _record_usage_safe(
                         key.user_id,
                         key.id,
@@ -2527,6 +2565,7 @@ async def proxy_responses(
                 content_type,
                 len(raw),
             )
+        parsed_usage = _billed(parsed_usage, response)
         _record_usage_safe(
             key.user_id,
             key.id,
@@ -2716,7 +2755,7 @@ async def proxy_responses(
             )
             # Persist observed usage before asynchronous transport cleanup.
             try:
-                captured_usage = accumulator.result()
+                captured_usage = _billed(accumulator.result(), response)
                 if captured_usage.input_tokens == 0 and captured_usage.output_tokens == 0:
                     logger.warning(
                         "No token usage found in Codex stream; event_types=%s usage_keys=%s",

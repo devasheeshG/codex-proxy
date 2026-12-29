@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import ipaddress
 import json
 import re
@@ -176,15 +178,22 @@ def parse_targets(raw_json: str, default_concurrency: int = 32) -> tuple[EgressT
     return targets
 
 
-def _client_for(target: EgressTarget, timeout: httpx.Timeout) -> httpx.AsyncClient:
+def host_grant(token: str, host: str) -> str:
+    """Proof for the relay that this host belongs to a provider an admin configured."""
+    return hmac.new(token.encode(), f"egress-host:{host.rstrip('.').lower()}".encode(), hashlib.sha256).hexdigest()
+
+
+def _relay_proxy(target: EgressTarget, grant_host: Optional[str]) -> httpx.Proxy | str:
+    if not target.relay_auth:
+        return target.proxy_url or ""
+    settings = config.get_settings()
+    headers = {"X-Egress-Grant": host_grant(settings.EGRESS_RELAY_TOKEN, grant_host)} if grant_host else None
+    return httpx.Proxy(target.proxy_url or "", auth=(settings.EGRESS_RELAY_USERNAME, settings.EGRESS_RELAY_TOKEN), headers=headers)
+
+
+def _client_for(target: EgressTarget, timeout: httpx.Timeout, grant_host: Optional[str] = None) -> httpx.AsyncClient:
     if target.kind == "proxy":
-        proxy: httpx.Proxy | str = target.proxy_url or ""
-        if target.relay_auth:
-            settings = config.get_settings()
-            proxy = httpx.Proxy(
-                target.proxy_url or "",
-                auth=(settings.EGRESS_RELAY_USERNAME, settings.EGRESS_RELAY_TOKEN),
-            )
+        proxy = _relay_proxy(target, grant_host)
         return httpx.AsyncClient(timeout=timeout, proxy=proxy, trust_env=False)
     if target.kind == "local":
         transport = httpx.AsyncHTTPTransport(local_address=target.local_address)
@@ -192,16 +201,10 @@ def _client_for(target: EgressTarget, timeout: httpx.Timeout) -> httpx.AsyncClie
     return httpx.AsyncClient(timeout=timeout)
 
 
-def sync_client(target: EgressTarget, timeout: float | httpx.Timeout) -> httpx.Client:
+def sync_client(target: EgressTarget, timeout: float | httpx.Timeout, grant_host: Optional[str] = None) -> httpx.Client:
     """Create a synchronous client that uses the same target as account traffic."""
     if target.kind == "proxy":
-        proxy: httpx.Proxy | str = target.proxy_url or ""
-        if target.relay_auth:
-            settings = config.get_settings()
-            proxy = httpx.Proxy(
-                target.proxy_url or "",
-                auth=(settings.EGRESS_RELAY_USERNAME, settings.EGRESS_RELAY_TOKEN),
-            )
+        proxy = _relay_proxy(target, grant_host)
         return httpx.Client(timeout=timeout, proxy=proxy, trust_env=False)
     if target.kind == "local":
         transport = httpx.HTTPTransport(local_address=target.local_address)
@@ -258,7 +261,7 @@ class EgressPool:
         target = self._by_id.get(target_id)
         return bool(target and target.enabled)
 
-    def acquire(self, target_id: Optional[str], *, priority: int = 1) -> EgressConnection:
+    def acquire(self, target_id: Optional[str], *, priority: int = 1, grant_host: Optional[str] = None) -> EgressConnection:
         """Acquire the explicit target, or the first configured target by default."""
         target = self.resolve(target_id)
         try:
@@ -266,7 +269,7 @@ class EgressPool:
         except account_limiter.AccountBusy as exc:
             raise EgressUnavailable(f"Egress target '{target.id}' is at its concurrency limit") from exc
         try:
-            client = _client_for(target, httpx.Timeout(600.0, connect=15.0))
+            client = _client_for(target, httpx.Timeout(600.0, connect=15.0), grant_host)
         except Exception:
             lease.release()
             raise

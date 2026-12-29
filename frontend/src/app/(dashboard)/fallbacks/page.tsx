@@ -7,7 +7,19 @@ import {
     DEFAULT_FALLBACK_MODEL_POLICY,
     FallbackModelPolicyEditor,
 } from "@/components/FallbackModelPolicyEditor";
-import { AccountStatus, EgressTarget, OpenAIFallback, ProviderHealth } from "@/lib/types";
+import {
+    ModelMapEditor,
+    ProviderConnectionFields,
+    providerTypeLabel,
+    requiresModelMap,
+} from "@/components/FallbackProviderFields";
+import {
+    AccountStatus,
+    EgressTarget,
+    FallbackProviderType,
+    OpenAIFallback,
+    ProviderHealth,
+} from "@/lib/types";
 import { formatDateTime, formatUsd } from "@/lib/format";
 import {
     Badge,
@@ -25,8 +37,6 @@ import {
     TextInput,
     UsageBar,
 } from "@/components/ui";
-
-const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 
 function healthBadge(health: ProviderHealth) {
     if (health === "HEALTHY") return <Badge tone="good">Healthy</Badge>;
@@ -156,8 +166,8 @@ export default function FallbacksPage() {
                         API fallbacks
                     </h1>
                     <p className="text-fog-400 mt-1 max-w-2xl text-sm">
-                        Pay-as-you-go OpenAI-compatible providers are used only after every eligible
-                        ChatGPT subscription account is unavailable.
+                        Pay-as-you-go providers (OpenAI, compatible services, Azure and Bedrock) are
+                        used only after every eligible ChatGPT subscription account is unavailable.
                     </p>
                 </div>
                 <div className="flex gap-2">
@@ -228,6 +238,9 @@ export default function FallbacksPage() {
                                             {statusBadge(provider.status)}
                                             {healthBadge(provider.provider_health)}
                                             <Badge tone="neutral">
+                                                {providerTypeLabel(provider.provider_type)}
+                                            </Badge>
+                                            <Badge tone="neutral">
                                                 Priority {provider.priority}
                                             </Badge>
                                         </div>
@@ -270,7 +283,7 @@ export default function FallbacksPage() {
 
                                 <dl className="text-fog-400 mt-4 grid grid-cols-2 gap-x-4 gap-y-3 pl-2 text-xs">
                                     <div>
-                                        <dt>Models discovered</dt>
+                                        <dt>Models</dt>
                                         <dd className="text-fog-200 mt-1">
                                             {provider.model_count || "Not tested"}
                                         </dd>
@@ -300,7 +313,7 @@ export default function FallbacksPage() {
                                         onClick={() => void act(provider, "test")}
                                         disabled={busy}
                                     >
-                                        {busy ? <Spinner /> : null} Test &amp; refresh models
+                                        {busy ? <Spinner /> : null} Test connection
                                     </Button>
                                     <Button
                                         variant="danger"
@@ -397,7 +410,16 @@ function FallbackModal({
     onDone: (provider: OpenAIFallback) => void;
 }) {
     const [label, setLabel] = useState(provider?.label ?? "");
-    const [baseUrl, setBaseUrl] = useState(provider?.base_url ?? DEFAULT_BASE_URL);
+    const [providerType, setProviderType] = useState<FallbackProviderType>(
+        provider?.provider_type ?? "openai",
+    );
+    const savedAddress =
+        provider?.provider_type === "openai_compatible" || provider?.provider_type === "azure"
+            ? provider.base_url
+            : "";
+    const [address, setAddress] = useState(savedAddress);
+    const [region, setRegion] = useState(provider?.region ?? "us-east-1");
+    const [modelMap, setModelMap] = useState<Record<string, string>>(provider?.model_map ?? {});
     const [apiKey, setApiKey] = useState("");
     const [fallbackModelPolicy, setFallbackModelPolicy] = useState(
         provider?.fallback_model_policy ?? DEFAULT_FALLBACK_MODEL_POLICY,
@@ -413,6 +435,26 @@ function FallbackModal({
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
+    const changeType = (next: FallbackProviderType) => {
+        setProviderType(next);
+        setAddress(next === provider?.provider_type ? savedAddress : "");
+        setModelMap(next === provider?.provider_type ? provider.model_map : {});
+    };
+    const needsAddress = providerType === "openai_compatible" || providerType === "azure";
+    const connection = {
+        ...(needsAddress ? { base_url: address.trim() } : {}),
+        ...(providerType === "bedrock" ? { region: region.trim() } : {}),
+    };
+    const sameEndpoint =
+        !!provider &&
+        providerType === provider.provider_type &&
+        address === savedAddress &&
+        !apiKey.trim();
+    const missingConnection =
+        (needsAddress && !address.trim()) ||
+        (providerType === "bedrock" && !region.trim()) ||
+        (requiresModelMap(providerType) && Object.keys(modelMap).length === 0);
+
     const save = async (event: React.FormEvent) => {
         event.preventDefault();
         setSaving(true);
@@ -423,7 +465,9 @@ function FallbackModal({
             const saved = provider
                 ? await api.updateFallback(provider.id, {
                       label: label.trim(),
-                      ...(baseUrl.trim() !== provider.base_url ? { base_url: baseUrl.trim() } : {}),
+                      provider_type: providerType,
+                      ...connection,
+                      model_map: modelMap,
                       ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
                       ...(parsedLimit === null
                           ? { clear_monthly_spend_limit: true }
@@ -434,7 +478,9 @@ function FallbackModal({
                   })
                 : await api.createFallback({
                       label: label.trim(),
-                      base_url: baseUrl.trim(),
+                      provider_type: providerType,
+                      ...connection,
+                      model_map: modelMap,
                       api_key: apiKey.trim(),
                       monthly_spend_limit_usd: parsedLimit,
                       priority: parsedPriority,
@@ -464,18 +510,14 @@ function FallbackModal({
                         placeholder="Production API reserve"
                     />
                 </Field>
-                <Field
-                    label="Base URL"
-                    hint="OpenAI-compatible API root. /responses and /models are appended automatically."
-                >
-                    <TextInput
-                        type="url"
-                        value={baseUrl}
-                        onChange={(event) => setBaseUrl(event.target.value)}
-                        required
-                        placeholder={DEFAULT_BASE_URL}
-                    />
-                </Field>
+                <ProviderConnectionFields
+                    type={providerType}
+                    onTypeChange={changeType}
+                    address={address}
+                    onAddressChange={setAddress}
+                    region={region}
+                    onRegionChange={setRegion}
+                />
                 <Field
                     label={provider ? "Replace API key" : "API key"}
                     hint={
@@ -490,7 +532,15 @@ function FallbackModal({
                         value={apiKey}
                         onChange={(event) => setApiKey(event.target.value)}
                         required={!provider}
-                        placeholder={provider ? "Leave blank to keep current key" : "sk-…"}
+                        placeholder={
+                            provider
+                                ? "Leave blank to keep current key"
+                                : providerType === "bedrock"
+                                  ? "Bedrock API key"
+                                  : providerType === "azure"
+                                    ? "Azure resource key"
+                                    : "sk-…"
+                        }
                     />
                 </Field>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -534,12 +584,16 @@ function FallbackModal({
                         />
                     </Field>
                 </div>
+                <ModelMapEditor
+                    type={providerType}
+                    models={configuredModels}
+                    value={modelMap}
+                    onChange={setModelMap}
+                />
                 <FallbackModelPolicyEditor
                     models={[
                         ...configuredModels,
-                        ...(!apiKey.trim() && baseUrl.trim() === provider?.base_url
-                            ? (provider.discovered_models ?? [])
-                            : []),
+                        ...(sameEndpoint ? (provider.discovered_models ?? []) : []),
                     ]}
                     value={fallbackModelPolicy}
                     onChange={setFallbackModelPolicy}
@@ -559,7 +613,7 @@ function FallbackModal({
                         disabled={
                             saving ||
                             !label.trim() ||
-                            !baseUrl.trim() ||
+                            missingConnection ||
                             (!provider && !apiKey.trim())
                         }
                     >

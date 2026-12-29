@@ -387,7 +387,12 @@ export interface FallbackModelPolicy {
     denied_models: string[];
 }
 
+export type FallbackProviderType = "openai" | "openai_compatible" | "azure" | "bedrock";
+
 export interface OpenAIFallback {
+    provider_type: FallbackProviderType;
+    model_map: Record<string, string>;
+    region: string | null;
     fallback_model_policy: FallbackModelPolicy;
     id: string;
     label: string;

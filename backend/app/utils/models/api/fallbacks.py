@@ -5,13 +5,15 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import List, Optional
+from typing import Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.utils.fallback_model_policy import FallbackModelPolicy
 
 from .base import AccountStatus, ProviderHealth
+
+ProviderType = Literal["openai", "openai_compatible", "azure", "bedrock"]
 
 
 class OpenAIFallback(BaseModel):
@@ -19,6 +21,9 @@ class OpenAIFallback(BaseModel):
 
     id: uuid.UUID
     label: str
+    provider_type: ProviderType
+    model_map: Dict[str, str]
+    region: Optional[str]
     base_url: str
     key_hint: str
     status: AccountStatus
@@ -46,7 +51,10 @@ class CreateOpenAIFallbackRequest(BaseModel):
     fallback_model_policy: FallbackModelPolicy = Field(default_factory=FallbackModelPolicy)
 
     label: str = Field(min_length=1, max_length=200)
-    base_url: HttpUrl
+    provider_type: ProviderType = "openai_compatible"
+    model_map: Dict[str, str] = Field(default_factory=dict, max_length=200)
+    region: Optional[str] = Field(default=None, max_length=32)
+    base_url: Optional[str] = Field(default=None, max_length=2048)
     api_key: str = Field(min_length=8, max_length=4096)
     monthly_spend_limit_usd: Optional[float] = Field(default=None, gt=0, le=10_000_000)
     priority: int = Field(default=1, ge=1, le=10_000)
@@ -59,7 +67,10 @@ class UpdateOpenAIFallbackRequest(BaseModel):
     fallback_model_policy: Optional[FallbackModelPolicy] = None
 
     label: Optional[str] = Field(default=None, min_length=1, max_length=200)
-    base_url: Optional[HttpUrl] = None
+    provider_type: Optional[ProviderType] = None
+    model_map: Optional[Dict[str, str]] = Field(default=None, max_length=200)
+    region: Optional[str] = Field(default=None, max_length=32)
+    base_url: Optional[str] = Field(default=None, max_length=2048)
     api_key: Optional[str] = Field(default=None, min_length=8, max_length=4096)
     monthly_spend_limit_usd: Optional[float] = Field(default=None, gt=0, le=10_000_000)
     clear_monthly_spend_limit: bool = False
