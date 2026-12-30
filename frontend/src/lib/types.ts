@@ -66,45 +66,6 @@ export interface OverviewStats {
 
 // Usage ----------------------------------------------------------------------
 
-export interface UsageRecord {
-    id: string;
-    user_id: string;
-    user_name: string | null;
-    api_key_id: string | null;
-    api_key_label: string | null;
-    account_id: string | null;
-    account_label: string | null;
-    fallback_provider_id: string | null;
-    fallback_provider_label: string | null;
-    model: string;
-    input_tokens: number;
-    output_tokens: number;
-    // Included in input_tokens; separated here for pricing and cache-hit visibility.
-    cached_input_tokens: number;
-    // Included in input_tokens when the upstream response reports a cache write.
-    cache_write_tokens: number;
-    duration_ms?: number | null;
-    tokens_per_second?: number | null;
-    // Reasoning effort requested for this individual response.
-    reasoning_level: string | null;
-    request_mode: RequestMode;
-    // API-equivalent cost of this single request.
-    cost_usd: number;
-    status_code: number | null;
-    created_at: string;
-    codex_session_id?: string | null;
-    codex_thread_id?: string | null;
-    codex_turn_id?: string | null;
-    codex_root_turn_id?: string | null;
-}
-
-export interface UsagePage {
-    total: number;
-    limit: number;
-    offset: number;
-    items: UsageRecord[];
-}
-
 export interface ProxyEvent {
     id: string;
     created_at: string;
@@ -213,20 +174,6 @@ export interface HourlyResponse {
     users: HourlyUser[];
 }
 
-export interface UserUsage {
-    user_id: string;
-    user_name: string | null;
-    requests: number;
-    tokens: number;
-    input_tokens: number;
-    output_tokens: number;
-    last_used_at: string | null;
-}
-
-export interface ByUserResponse {
-    users: UserUsage[];
-}
-
 // Model mix ------------------------------------------------------------------
 
 export interface ModelSlice {
@@ -270,22 +217,6 @@ export interface ThinkingLevelMixResponse {
 }
 
 // Distributions --------------------------------------------------------------
-
-export interface PercentileBreakdown {
-    min: number;
-    p25: number;
-    p50: number;
-    p75: number;
-    p90: number;
-    p95: number;
-    max: number;
-}
-
-export interface DistributionResponse {
-    input_tokens: PercentileBreakdown;
-    output_tokens: PercentileBreakdown;
-    total_requests: number;
-}
 
 // Accounts -------------------------------------------------------------------
 

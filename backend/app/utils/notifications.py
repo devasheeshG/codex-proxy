@@ -33,12 +33,6 @@ TELEGRAM_API_BASE = "https://api.telegram.org"
 _VARIABLE = re.compile(r"{{\s*([a-z][a-z0-9_]*)\s*}}")
 _MAX_ATTEMPTS = 5
 DEFAULT_NOTIFICATION_TIMEZONE = "Asia/Kolkata"
-TELEGRAM_STATUS_COMMAND = "codex"
-_STATUS_COMMAND = re.compile(
-    r"^\s*/codex(?:@[a-z0-9_]+)?\s+status(?:\s+(all|usable|available))?\s*$",
-    re.IGNORECASE,
-)
-_TELEGRAM_MESSAGE_LIMIT = 4096
 
 
 @dataclass(frozen=True)
@@ -884,122 +878,6 @@ def send_telegram(
             "allow_sending_without_reply": True,
         }
     _telegram_post(crypto.decrypt(channel.secret_enc), "sendMessage", payload)
-
-
-def _format_zoned_time(value: Optional[datetime], timezone_name: str) -> str:
-    from zoneinfo import ZoneInfo
-
-    if value is None:
-        return "Unknown"
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(ZoneInfo(validate_timezone(timezone_name))).strftime("%Y-%m-%d %H:%M %Z")
-
-
-def _account_status_label(account: AccountDb, now: datetime) -> str:
-    if account.status == AccountStatus.DISABLED:
-        return "Disabled"
-    if account.provider_health == ProviderHealth.REAUTH_REQUIRED:
-        return "Reauthentication required"
-    if account.cooldown_until is not None:
-        cooldown_until = account.cooldown_until
-        if cooldown_until.tzinfo is None:
-            cooldown_until = cooldown_until.replace(tzinfo=timezone.utc)
-        if cooldown_until > now:
-            return "Cooling down"
-    blocking_window = rotation.blocking_quota_window(account)
-    if blocking_window is not None:
-        return f"Rotation threshold reached ({blocking_window.label})"
-    if rotation.is_usable(account, now):
-        return "Usable"
-    if rotation.is_available(account, now):
-        return f"Available ({account.provider_health.value.lower().replace('_', ' ')})"
-    return "Unavailable"
-
-
-def _is_available_pool_account(account: AccountDb) -> bool:
-    """Match the dashboard's active pool: enabled and not awaiting reauthentication."""
-    return account.status == AccountStatus.ACTIVE and account.provider_health != ProviderHealth.REAUTH_REQUIRED
-
-
-def account_status_messages(
-    db: Session,
-    scope: str,
-    timezone_name: str,
-    now: Optional[datetime] = None,
-) -> list[str]:
-    """Render Telegram-safe account status messages for the requested pool scope."""
-    normalized_scope = scope.strip().lower()
-    if normalized_scope not in {"all", "usable", "available"}:
-        raise ValueError("Status scope must be all, usable, or available")
-    current = now or utcnow()
-    if current.tzinfo is None:
-        current = current.replace(tzinfo=timezone.utc)
-    validate_timezone(timezone_name)
-    accounts = db.query(AccountDb).order_by(AccountDb.priority.asc(), AccountDb.created_at.asc()).all()
-    usable_count = sum(rotation.is_usable(account, current) for account in accounts)
-    available_count = sum(_is_available_pool_account(account) for account in accounts)
-    if normalized_scope == "usable":
-        selected = [account for account in accounts if rotation.is_usable(account, current)]
-    elif normalized_scope == "available":
-        selected = [account for account in accounts if _is_available_pool_account(account)]
-    else:
-        selected = accounts
-
-    header = (
-        f"🤖 Codex Proxy account status · {normalized_scope}\n\n"
-        f"Showing: {len(selected)} of {len(accounts)} accounts\n"
-        f"Usable now: {usable_count} · Available in pool: {available_count}\n"
-        f"Timezone: {timezone_name}"
-    )
-    if not selected:
-        return [f"{header}\n\nNo {normalized_scope} accounts found."]
-
-    blocks: list[str] = []
-    for account in selected:
-        five_hour_remaining = None if account.five_hour_used_pct is None else f"{max(0.0, 1.0 - account.five_hour_used_pct) * 100:.1f}%"
-        weekly_remaining = None if account.weekly_used_pct is None else f"{max(0.0, 1.0 - account.weekly_used_pct) * 100:.1f}%"
-        monthly_remaining = None if account.monthly_used_pct is None else f"{max(0.0, 1.0 - account.monthly_used_pct) * 100:.1f}%"
-        five_hour_reset_line = (
-            f"5-hour reset: {_format_zoned_time(account.five_hour_reset_at, timezone_name)}\n" if account.five_hour_reset_at is not None else ""
-        )
-        weekly_reset_line = (
-            f"Weekly reset: {_format_zoned_time(account.weekly_reset_at, timezone_name)}\n" if account.weekly_reset_at is not None else ""
-        )
-        monthly_reset_line = (
-            f"Monthly reset: {_format_zoned_time(account.monthly_reset_at, timezone_name)}\n" if account.monthly_reset_at is not None else ""
-        )
-        five_hour_line = f"5-hour remaining: {five_hour_remaining}\n{five_hour_reset_line}" if five_hour_remaining is not None else ""
-        weekly_line = f"Weekly remaining: {weekly_remaining}\n{weekly_reset_line}" if weekly_remaining is not None else ""
-        monthly_line = f"Monthly remaining: {monthly_remaining}\n{monthly_reset_line}" if monthly_remaining is not None else ""
-        status = _account_status_label(account, current)
-        status_line = "" if normalized_scope == "usable" else f"Status: {status}\n"
-        reset_credit_line = "Limit reset credit: Available\n" if (account.reset_credits_available or 0) > 0 else ""
-        icon = "🟢" if rotation.is_usable(account, current) else "🟡" if rotation.is_available(account, current) else "🔴"
-        block = (
-            f"{icon} {account.label}\n"
-            f"Email: {account.account_email or 'Unavailable'}\n"
-            f"{status_line}"
-            f"{five_hour_line}"
-            f"{weekly_line}"
-            f"{monthly_line}"
-            f"5-hour rotation threshold: {account.five_hour_rotation_threshold * 100:.1f}%\n"
-            f"Weekly rotation threshold: {account.weekly_rotation_threshold * 100:.1f}%\n"
-            f"{reset_credit_line}"
-        )
-        blocks.append(block.rstrip())
-
-    messages: list[str] = []
-    current_message = header
-    for block in blocks:
-        candidate = f"{current_message}\n\n{block}"
-        if len(candidate) <= _TELEGRAM_MESSAGE_LIMIT:
-            current_message = candidate
-            continue
-        messages.append(current_message)
-        current_message = f"🤖 Codex Proxy account status · {normalized_scope} (continued)\n\n{block}"
-    messages.append(current_message)
-    return messages
 
 
 def deliver_pending_once(db: Session) -> bool:

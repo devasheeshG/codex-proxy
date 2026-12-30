@@ -138,21 +138,3 @@ export function SignOutButton() {
         </button>
     );
 }
-
-// Desktop sidebar — fixed rail, hidden below the md breakpoint (AppShell shows a
-// top bar + drawer there instead).
-export function Sidebar() {
-    return (
-        <aside className="border-ink-700 bg-ink-900 fixed inset-y-0 left-0 hidden w-60 flex-col border-r md:flex">
-            <div className="px-5 py-5">
-                <BrandMark />
-            </div>
-            <div className="flex-1 px-3 py-2">
-                <NavLinks />
-            </div>
-            <div className="border-ink-700 border-t p-3">
-                <SignOutButton />
-            </div>
-        </aside>
-    );
-}

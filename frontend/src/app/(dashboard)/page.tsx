@@ -5,8 +5,7 @@
 //   - Hero band: API-equivalent value delivered + tokens/requests, with the
 //     activity series (auto hourly/daily) pulled in alongside.
 //   - Infra strip: pool load and account inventory (not range-dependent).
-//   - Two-up: peak hours + top users.
-//   - Recent requests: paginated log for the range.
+//   - Request analytics and peak hours. Individual requests live on the Events page.
 // Auto-refresh and the range selection both re-fetch every panel.
 // ---------------------------------------------------------------------------
 
@@ -21,27 +20,10 @@ import {
     OverviewStats,
     ThinkingLevelMixResponse,
     TimeRange,
-    UsagePage,
-    UsageRecord,
     UserLookup,
 } from "@/lib/types";
-import {
-    formatCostUsd,
-    formatDateTime,
-    formatNumber,
-    formatTokens,
-    localTzAbbr,
-} from "@/lib/format";
-import {
-    Badge,
-    Button,
-    Card,
-    EmptyState,
-    ErrorState,
-    LoadingState,
-    StatusToggle,
-    TextInput,
-} from "@/components/ui";
+import { formatNumber, formatTokens, localTzAbbr } from "@/lib/format";
+import { Button, Card, ErrorState, LoadingState, StatusToggle, TextInput } from "@/components/ui";
 import {
     DualAreaChart,
     DualSeries,
@@ -62,7 +44,6 @@ import { RangePicker } from "@/components/RangePicker";
 import { UserFilter } from "@/components/UserFilter";
 import { EventTypeFilter } from "@/components/EventTypeFilter";
 
-const PAGE_SIZE = 25;
 const AUTO_REFRESH_KEY = "dashboard_auto_refresh";
 const REFRESH_SECS_KEY = "dashboard_refresh_secs";
 
@@ -167,43 +148,10 @@ export default function OverviewPage() {
         }
     }, []);
 
-    // --- usage table ---------------------------------------------------------
-    const [offset, setOffset] = useState(0);
-    const [usage, setUsage] = useState<UsagePage | null>(null);
-    const [usageError, setUsageError] = useState<string | null>(null);
-    const [usageLoading, setUsageLoading] = useState(true);
-    const usageRequestId = useRef(0);
-
-    const loadUsage = useCallback(
-        async (off: number, r: TimeRange, uid?: string | null, model?: string) => {
-            const requestId = ++usageRequestId.current;
-            setUsageLoading(true);
-            setUsageError(null);
-            try {
-                const nextUsage = await api.usage(
-                    PAGE_SIZE,
-                    off,
-                    resolveTimeRange(r),
-                    uid ?? undefined,
-                    model,
-                );
-                if (requestId === usageRequestId.current) setUsage(nextUsage);
-            } catch (err) {
-                if (requestId === usageRequestId.current) {
-                    setUsageError(err instanceof Error ? err.message : "Failed to load usage.");
-                }
-            } finally {
-                if (requestId === usageRequestId.current) setUsageLoading(false);
-            }
-        },
-        [],
-    );
-
     const refreshAll = useCallback(async () => {
         setRefreshing(true);
         try {
             await loadAnalytics(range, filterUserId, filterModel || undefined);
-            setOffset(0);
         } finally {
             setRefreshing(false);
         }
@@ -212,7 +160,6 @@ export default function OverviewPage() {
     // Reset to the first page and reload everything when the range or user filter changes.
     useEffect(() => {
         if (!queryHydrated) return;
-        setOffset(0);
         void loadAnalytics(range, filterUserId, filterModel || undefined);
     }, [range, filterModel, filterUserId, loadAnalytics, queryHydrated]);
 
@@ -254,12 +201,6 @@ export default function OverviewPage() {
         }, ms);
         return () => clearInterval(id);
     }, [autoRefresh, refreshSecs, refreshAll]);
-
-    const total = usage?.total ?? 0;
-    const showingFrom = total === 0 ? 0 : offset + 1;
-    const showingTo = Math.min(offset + PAGE_SIZE, total);
-    const canPrev = offset > 0;
-    const canNext = offset + PAGE_SIZE < total;
 
     // Activity series, labelled by the granularity the backend chose.
     const granularity = activity?.granularity ?? "day";
@@ -406,10 +347,8 @@ export default function OverviewPage() {
                         value={range}
                         onChange={(next) => {
                             setRange(next);
-                            setOffset(0);
                             updateUrl({
                                 ...timeRangeQuery(next),
-                                page: "1",
                             });
                         }}
                     />
@@ -418,8 +357,7 @@ export default function OverviewPage() {
                         value={filterUserId}
                         onChange={(next) => {
                             setFilterUserId(next);
-                            setOffset(0);
-                            updateUrl({ user: next, page: "1" });
+                            updateUrl({ user: next });
                         }}
                     />
                     <EventTypeFilter
@@ -427,8 +365,7 @@ export default function OverviewPage() {
                         options={modelOptions}
                         onChange={(next) => {
                             setFilterModel(next);
-                            setOffset(0);
-                            updateUrl({ model: next, page: "1" });
+                            updateUrl({ model: next });
                         }}
                         label="Model"
                         allLabel="All models"
@@ -540,187 +477,6 @@ export default function OverviewPage() {
                         />
                     ) : null}
                 </>
-            ) : null}
-
-            {/* Request-level usage moved to the Events page; keep this legacy block disabled during rollout. */}
-            {false ? (
-                <section className="space-y-3">
-                    <div className="flex items-center justify-between">
-                        <h2 className="text-fog-100 text-sm font-semibold">Recent requests</h2>
-                        {total > 0 ? (
-                            <span className="text-fog-400 font-mono text-xs">
-                                {formatNumber(showingFrom)}–{formatNumber(showingTo)} of{" "}
-                                {formatNumber(total)}
-                            </span>
-                        ) : null}
-                    </div>
-
-                    <Card className="overflow-hidden">
-                        {usageLoading ? (
-                            <LoadingState />
-                        ) : usageError ? (
-                            <ErrorState
-                                message={usageError ?? "Unable to load request history."}
-                                onRetry={() =>
-                                    void loadUsage(
-                                        offset,
-                                        range,
-                                        filterUserId,
-                                        filterModel || undefined,
-                                    )
-                                }
-                            />
-                        ) : usage && usage!.items.length > 0 ? (
-                            <div className="max-h-[520px] overflow-auto overscroll-contain">
-                                <table className="w-full text-sm">
-                                    <thead className="bg-ink-850 sticky top-0 z-10">
-                                        <tr className="border-ink-700 text-fog-400 border-b text-left text-xs tracking-wider uppercase">
-                                            <th className="px-4 py-3 font-medium">Time</th>
-                                            <th className="px-4 py-3 font-medium">Model</th>
-                                            <th className="px-4 py-3 font-medium">Thinking</th>
-                                            <th className="px-4 py-3 font-medium">Mode</th>
-                                            <th className="px-4 py-3 font-medium">User</th>
-                                            <th className="hidden px-4 py-3 font-medium lg:table-cell">
-                                                Key
-                                            </th>
-                                            <th className="hidden px-4 py-3 font-medium lg:table-cell">
-                                                Account
-                                            </th>
-                                            <th className="px-4 py-3 text-right font-medium">In</th>
-                                            <th className="px-4 py-3 text-right font-medium">
-                                                Out
-                                            </th>
-                                            <th
-                                                className="px-4 py-3 text-right font-medium"
-                                                title="Prompt tokens read from cache"
-                                            >
-                                                Cache read
-                                            </th>
-                                            <th
-                                                className="px-4 py-3 text-right font-medium"
-                                                title="Prompt tokens written to cache when reported by Codex"
-                                            >
-                                                Cache write
-                                            </th>
-                                            <th className="px-4 py-3 text-right font-medium">$</th>
-                                            <th className="px-4 py-3 text-right font-medium">
-                                                Status
-                                            </th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {usage!.items.map((r) => (
-                                            <tr
-                                                key={r.id}
-                                                className="border-ink-800 hover:bg-ink-800/50 border-b last:border-0"
-                                            >
-                                                <td className="text-fog-300 px-4 py-2.5 font-mono whitespace-nowrap">
-                                                    {formatDateTime(r.created_at)}
-                                                </td>
-                                                <td className="px-4 py-2.5 whitespace-nowrap">
-                                                    <ModelCell record={r} />
-                                                </td>
-                                                <td className="text-fog-300 px-4 py-2.5 text-xs capitalize">
-                                                    {r.reasoning_level ?? "—"}
-                                                </td>
-                                                <td className="text-fog-300 px-4 py-2.5 text-xs capitalize">
-                                                    {r.request_mode}
-                                                </td>
-                                                <td className="text-fog-300 px-4 py-2.5 text-xs">
-                                                    {r.user_name ?? "—"}
-                                                </td>
-                                                <td className="text-fog-400 hidden px-4 py-2.5 text-xs lg:table-cell">
-                                                    {r.api_key_label ?? "—"}
-                                                </td>
-                                                <td className="text-fog-400 hidden px-4 py-2.5 text-xs lg:table-cell">
-                                                    {r.fallback_provider_label
-                                                        ? `${r.fallback_provider_label} · API fallback`
-                                                        : (r.account_label ?? "—")}
-                                                </td>
-                                                <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                                                    <TokenCell value={r.input_tokens} />
-                                                </td>
-                                                <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                                                    <TokenCell value={r.output_tokens} />
-                                                </td>
-                                                <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                                                    <TokenCell
-                                                        value={r.cached_input_tokens}
-                                                        showZero
-                                                    />
-                                                </td>
-                                                <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                                                    <TokenCell
-                                                        value={r.cache_write_tokens}
-                                                        showZero
-                                                    />
-                                                </td>
-                                                <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                                                    <CostCell value={r.cost_usd} />
-                                                </td>
-                                                <td className="px-4 py-2.5 text-right">
-                                                    <StatusBadge code={r.status_code} />
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-                        ) : (
-                            <EmptyState message="No requests in this range." />
-                        )}
-                    </Card>
-
-                    {total > 0
-                        ? (() => {
-                              const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
-                              const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-                              return (
-                                  <div className="flex items-center justify-end gap-3">
-                                      <Button
-                                          variant="ghost"
-                                          disabled={!canPrev || usageLoading}
-                                          onClick={() =>
-                                              setOffset((o) => Math.max(0, o - PAGE_SIZE))
-                                          }
-                                          className="px-2"
-                                      >
-                                          ←
-                                      </Button>
-                                      <span className="text-fog-300 flex items-center gap-2 text-xs">
-                                          <span>Page</span>
-                                          <input
-                                              type="number"
-                                              min={1}
-                                              max={totalPages}
-                                              value={currentPage}
-                                              onChange={(e) => {
-                                                  const p = Math.max(
-                                                      1,
-                                                      Math.min(
-                                                          totalPages,
-                                                          Number(e.target.value) || 1,
-                                                      ),
-                                                  );
-                                                  setOffset((p - 1) * PAGE_SIZE);
-                                              }}
-                                              className="border-ink-600 bg-ink-800 text-fog-100 w-12 rounded border px-1.5 py-0.5 text-center font-mono text-xs tabular-nums"
-                                          />
-                                          <span>of {totalPages}</span>
-                                      </span>
-                                      <Button
-                                          variant="ghost"
-                                          disabled={!canNext || usageLoading}
-                                          onClick={() => setOffset((o) => o + PAGE_SIZE)}
-                                          className="px-2"
-                                      >
-                                          →
-                                      </Button>
-                                  </div>
-                              );
-                          })()
-                        : null}
-                </section>
             ) : null}
         </div>
     );
@@ -1085,31 +841,4 @@ function sortThinkingLevels(levels: (string | null)[]): (string | null)[] {
         if (bi === -1) return -1;
         return ai - bi;
     });
-}
-
-function CostCell({ value }: { value: number }) {
-    if (!value || value <= 0) return <span className="text-fog-400">—</span>;
-    return <span className="text-fog-400 text-xs">{formatCostUsd(value)}</span>;
-}
-
-function ModelCell({ record }: { record: UsageRecord }) {
-    return <span className="text-fog-200 font-mono text-xs">{record.model}</span>;
-}
-
-// Zeros are common for cache misses; render them muted so the real numbers stand out.
-function TokenCell({ value, showZero = false }: { value: number; showZero?: boolean }) {
-    if (value <= 0) return <span className="text-fog-400">{showZero ? "0" : "·"}</span>;
-    return <span className="text-fog-300">{formatTokens(value)}</span>;
-}
-
-function StatusBadge({ code }: { code: number | null }) {
-    const tone =
-        code == null
-            ? "warn"
-            : code >= 200 && code < 300
-              ? "good"
-              : code >= 400 && code < 500
-                ? "warn"
-                : "bad";
-    return <Badge tone={tone}>{code ?? "—"}</Badge>;
 }

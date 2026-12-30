@@ -38,25 +38,12 @@ function trim(n: number): string {
     return n.toFixed(2).replace(/\.00$/, "");
 }
 
-// Percent from a 0..1 fraction: 0.42 -> "42%".
-export function formatPct(fraction: number): string {
-    return `${Math.round(fraction * 100)}%`;
-}
-
 // USD money with thousands separators: 1234.5 -> "$1,234.56".
 export function formatUsd(value: number): string {
     return new Intl.NumberFormat("en-US", {
         style: "currency",
         currency: "USD",
     }).format(value);
-}
-
-// Per-request cost with extra precision for sub-dollar amounts:
-// 0 -> "—", 0.0123 -> "$0.0123", 12.5 -> "$12.50".
-export function formatCostUsd(value: number): string {
-    if (!Number.isFinite(value) || value <= 0) return "—";
-    if (value < 1) return `$${value.toFixed(4)}`;
-    return formatUsd(value);
 }
 
 // Friendly ChatGPT plan label from the OAuth/usage payload.

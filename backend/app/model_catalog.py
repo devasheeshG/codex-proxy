@@ -43,10 +43,6 @@ DEFAULT_MODEL_IDS: tuple[str, ...] = (
 CATALOG_PROPAGATION_MODELS = frozenset({"gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"})
 
 
-# Backwards-compatible import for integrations that used the old constant.
-MODEL_IDS = DEFAULT_MODEL_IDS
-
-
 def configured_model_ids(raw: str | None = None) -> tuple[str, ...]:
     """Return the normalized allowlist from ``ALLOWED_MODELS`` or defaults."""
     value = get_settings().ALLOWED_MODELS if raw is None else raw

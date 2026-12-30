@@ -23,16 +23,6 @@ class ChatCompletionTranslationError(ValueError):
         self.param = param
         self.code = code
 
-    def error_body(self) -> Dict[str, Any]:
-        return {
-            "error": {
-                "message": self.message,
-                "type": "invalid_request_error",
-                "param": self.param,
-                "code": self.code,
-            }
-        }
-
 
 @dataclass(frozen=True)
 class ChatRequestMetadata:

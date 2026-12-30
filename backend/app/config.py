@@ -67,7 +67,6 @@ DEFAULT_TRANSIENT_UPSTREAM_COOLDOWN_SECONDS = 5
 
 
 class Settings(BaseSettings):
-    ENV: str = "production"
     LOG_LEVEL: str = "INFO"
 
     POSTGRES_USER: str

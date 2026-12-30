@@ -287,9 +287,3 @@ def get_pool() -> EgressPool:
             if _pool is None:
                 _pool = EgressPool.from_settings()
     return _pool
-
-
-def reset_pool_for_tests() -> None:
-    global _pool
-    with _pool_lock:
-        _pool = None

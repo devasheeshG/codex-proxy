@@ -30,7 +30,7 @@ Localized hour labels are display-only, so repeated hours across days cannot
 select a different tooltip bucket. Tooltip rows read the same series values as
 the plotted lines, including zero counts, TPS gaps, and hidden-series choices.
 
-The home page fetches analytics through one read-only `/api/v1/stats/dashboard` response. Independent calculations use a bounded worker pool with separate database sessions; the hidden legacy usage table no longer fetches data. Events combine lookup lists in one request and count paginated parent groups in the grouped selection query. These changes do not alter inference or account routing.
+The home page fetches analytics through one read-only `/api/v1/stats/dashboard` response. Independent calculations use a bounded worker pool with separate database sessions. Events combine lookup lists in one request and count paginated parent groups in the grouped selection query. These changes do not alter inference or account routing.
 
 ## Shared dashboard behavior
 
@@ -481,7 +481,6 @@ improve something yourself.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md),
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and the
-[previous detailed README](README.old.md) for the complete policy and upgrade
 context.
 
 ## License

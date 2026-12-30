@@ -248,20 +248,6 @@ export function Card({ children, className = "" }: { children: ReactNode; classN
 
 // --- Stat card -------------------------------------------------------------
 
-export function StatCard({ label, value, hint }: { label: string; value: string; hint?: string }) {
-    return (
-        <Card className="p-5">
-            <div className="text-fog-400 text-xs font-medium tracking-wider uppercase">{label}</div>
-
-            <div className="text-fog-100 mt-2.5 font-mono text-[1.7rem] leading-none font-semibold tabular-nums">
-                {value}
-            </div>
-
-            {hint ? <div className="text-fog-400 mt-1.5 text-xs">{hint}</div> : null}
-        </Card>
-    );
-}
-
 // --- Badge -----------------------------------------------------------------
 
 type BadgeTone = "good" | "warn" | "bad" | "neutral" | "brand";

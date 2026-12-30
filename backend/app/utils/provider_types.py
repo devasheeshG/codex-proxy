@@ -14,7 +14,6 @@ OPENAI = "openai"
 COMPATIBLE = "openai_compatible"
 AZURE = "azure"
 BEDROCK = "bedrock"
-PROVIDER_TYPES = (OPENAI, COMPATIBLE, AZURE, BEDROCK)
 # Neither cloud lists what a key can actually call, so the admin names the models.
 MAPPED_TYPES = frozenset({AZURE, BEDROCK})
 # Verified not to cache `instructions`. Third-party gateways may not accept a developer role, so they are left alone.

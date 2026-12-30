@@ -182,27 +182,6 @@ def _catalog_models(body: object) -> Optional[List[Dict]]:
     return [dict(model) for model in body["models"] if isinstance(model, Mapping)]
 
 
-def _merge_model_catalogs(catalogs: List[Dict]) -> Optional[Dict]:
-    """Union native Codex catalogs, preferring richer catalogs while retaining native metadata."""
-    usable = [(catalog, _catalog_models(catalog)) for catalog in catalogs]
-    usable = [(catalog, models) for catalog, models in usable if models is not None]
-    if not usable:
-        return None
-    usable.sort(key=lambda item: len(item[1]), reverse=True)
-    merged = dict(usable[0][0])
-    models: List[Dict] = []
-    seen: Set[str] = set()
-    for _, entries in usable:
-        for model in entries:
-            model_id = model.get("slug") or model.get("id")
-            if not isinstance(model_id, str) or not model_id or model_id in seen:
-                continue
-            seen.add(model_id)
-            models.append(model)
-    merged["models"] = models
-    return merged
-
-
 def _filter_model_catalog(catalog: Dict, allowed_models: Optional[List[str]]) -> Dict:
     """Hide models outside the authenticated user's allowlist from discovery."""
     if allowed_models is None:
@@ -1206,20 +1185,6 @@ def _fallback_retry_after(response: httpx.Response, default: int = 60) -> int:
         return max(1, int(float(raw))) if raw is not None else default
     except (TypeError, ValueError):
         return default
-
-
-def _codex_catalog_from_openai_models(payload: object) -> Optional[Dict]:
-    if not isinstance(payload, Mapping) or not isinstance(payload.get("data"), list):
-        return None
-    models = []
-    for raw_model in payload["data"]:
-        if not isinstance(raw_model, Mapping):
-            continue
-        model_id = raw_model.get("id")
-        if not isinstance(model_id, str) or not model_id:
-            continue
-        models.append({**raw_model, "slug": model_id})
-    return {"models": models}
 
 
 @router.get("/models")

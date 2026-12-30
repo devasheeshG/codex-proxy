@@ -189,18 +189,6 @@ def _next_priority(db: Session) -> int:
     return (highest.priority if highest is not None else 0) + 1
 
 
-def _move_to_priority(db: Session, account: AccountDb, requested: int) -> None:
-    ordered = (
-        db.query(AccountDb)
-        .filter(AccountDb.id != account.id)
-        .order_by(AccountDb.priority.asc(), AccountDb.created_at.asc(), AccountDb.id.asc())
-        .all()
-    )
-    ordered.insert(min(max(requested - 1, 0), len(ordered)), account)
-    for position, candidate in enumerate(ordered, start=1):
-        candidate.priority = position
-
-
 def _flow_token(device: dict) -> str:
     payload = {
         "device_auth_id": device["device_auth_id"],
