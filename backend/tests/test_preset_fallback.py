@@ -24,7 +24,7 @@ def test_fallback_inheritance_override_reload_and_clear(client, admin_headers):
     users = {u["name"]: u for u in client.get("/api/v1/users", headers=admin_headers).json()["users"]}
     assert users["inherited"]["fallback_enabled"] is True
     assert users["opt-out"]["fallback_enabled"] is False
-    cleared = client.delete(path + "/preset-overrides/fallback_enabled", headers=admin_headers).json()["user"]
+    cleared = client.put(path, headers=admin_headers, json={"clear_preset_overrides": ["fallback_enabled"]}).json()["user"]
     assert cleared["fallback_enabled"] is False
     assert cleared["preset_overrides"] == []
 
@@ -82,6 +82,6 @@ def test_model_policy_inherits_and_preserves_user_override(client, admin_headers
     assert result.json()["fallback_model_policy"] == next_policy
     stored = client.get("/api/v1/users", headers=admin_headers).json()["users"][0]
     assert stored["fallback_model_policy"] == override
-    reset = client.delete(user_path + "/preset-overrides/fallback_model_policy", headers=admin_headers).json()["user"]
+    reset = client.put(user_path, headers=admin_headers, json={"clear_preset_overrides": ["fallback_model_policy"]}).json()["user"]
     assert reset["fallback_model_policy"] == next_policy
     assert reset["preset_overrides"] == []

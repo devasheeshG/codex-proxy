@@ -5,6 +5,7 @@ import pytest
 import respx
 
 from app.utils import chat_completions
+from tests.helpers import usage_log
 
 CODEX_RESPONSES = "https://chatgpt.com/backend-api/codex/responses"
 
@@ -325,7 +326,7 @@ def test_chat_completions_endpoint_translates_nonstreaming_images_and_tool_respo
     assert route.call_count == 1
     assert response.json()["object"] == "chat.completion"
     assert response.json()["choices"][0]["message"]["tool_calls"][0]["id"] == "call_weather"
-    record = client.get("/api/v1/stats/usage", headers=admin_headers).json()["items"][0]
+    record = usage_log()["items"][0]
     assert record["input_tokens"] == 12
     assert record["output_tokens"] == 4
     assert record["reasoning_level"] == "none"
@@ -383,7 +384,7 @@ def test_chat_completions_endpoint_translates_streaming_tool_calls_and_usage(
     assert '"choices":[],"usage":{"prompt_tokens":20' in response.text
     assert response.text.rstrip().endswith("data: [DONE]")
     assert json.loads(route.calls[0].request.content)["stream"] is True
-    record = client.get("/api/v1/stats/usage", headers=admin_headers).json()["items"][0]
+    record = usage_log()["items"][0]
     assert record["input_tokens"] == 20
     assert record["output_tokens"] == 8
 

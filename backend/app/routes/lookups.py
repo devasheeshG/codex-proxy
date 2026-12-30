@@ -10,7 +10,6 @@ from app.utils.postgres import UsageRecordDb, UserDb, get_db
 router = APIRouter(tags=["Dashboard lookups"], prefix="/lookups")
 
 
-@router.get("/users")
 def list_user_lookups(
     _: str = Depends(security.require_admin),  # noqa: B008
     db: Session = Depends(get_db),  # noqa: B008
@@ -20,7 +19,6 @@ def list_user_lookups(
     return {"users": [{"id": str(user_id), "name": name} for user_id, name in users]}
 
 
-@router.get("/models")
 def list_model_lookups(
     rng: TimeRange = Depends(TimeRange.get_request),
     _: str = Depends(security.require_admin),

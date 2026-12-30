@@ -19,19 +19,12 @@ from app.utils.events import FAILED_REQUEST_EVENTS, REQUEST_OUTCOME_EVENTS
 from app.utils.models.api import (
     ActivityPoint,
     ActivityResponse,
-    ByUserResponse,
-    DistributionResponse,
     HourlyPoint,
     HourlyResponse,
     HourlyUser,
     HourlyUserSlice,
-    ListUsageRequest,
-    ListUsageResponse,
     OverviewResponse,
-    PercentileBreakdown,
     TimeRange,
-    UsageRecord,
-    UserUsage,
 )
 from app.utils.models.api.stats import (
     ModelMixResponse,
@@ -42,7 +35,7 @@ from app.utils.models.api.stats import (
     UserThinkingLevelMix,
 )
 from app.utils.pool_quota import pool_quota_metrics
-from app.utils.postgres import AccountDb, ApiKeyDb, OpenAIFallbackDb, ProxyEventDb, UsageRecordDb, UserDb, get_db
+from app.utils.postgres import AccountDb, ApiKeyDb, ProxyEventDb, UsageRecordDb, UserDb, get_db
 
 # Get the logger
 logger = get_logger()
@@ -300,67 +293,6 @@ def overview(
     )
 
 
-def _usage_rows(db: Session, rng: TimeRange, limit: Optional[int] = None, offset: int = 0):
-    """Usage-log rows (newest first) joined to user/key/account labels, filtered to the range."""
-    query = (
-        db.query(
-            UsageRecordDb,
-            UserDb.name,
-            ApiKeyDb.label,
-            AccountDb.label,
-            OpenAIFallbackDb.label,
-        )
-        .outerjoin(UserDb, UsageRecordDb.user_id == UserDb.id)
-        .outerjoin(ApiKeyDb, UsageRecordDb.api_key_id == ApiKeyDb.id)
-        .outerjoin(AccountDb, UsageRecordDb.account_id == AccountDb.id)
-        .outerjoin(OpenAIFallbackDb, UsageRecordDb.fallback_provider_id == OpenAIFallbackDb.id)
-        .filter(*_scope_clauses(rng.start, rng.end, rng.user_id, rng.model))
-        .order_by(UsageRecordDb.created_at.desc())
-        .offset(offset)
-    )
-    if limit is not None:
-        query = query.limit(limit)
-    return query.all()
-
-
-@router.get(
-    "/usage",
-    response_model=ListUsageResponse,
-    responses={
-        200: {"description": "Usage log retrieved successfully"},
-        401: {"description": "Admin authentication required"},
-    },
-)
-def usage_log(
-    request: ListUsageRequest = Depends(ListUsageRequest.get_request),  # noqa: B008
-    _: str = Depends(security.require_admin),  # noqa: B008
-    db: Session = Depends(get_db),  # noqa: B008
-) -> ListUsageResponse:
-    """Request log over the range, newest first, each row carrying the user name, key label, and account label."""
-    rng = TimeRange(start=request.start, end=request.end, user_id=request.user_id, model=request.model)
-    total = db.query(UsageRecordDb).filter(*_scope_clauses(rng.start, rng.end, rng.user_id, rng.model)).count()
-    rows = _usage_rows(db, rng, limit=request.limit, offset=request.offset)
-    items = [
-        UsageRecord.from_db(
-            record,
-            user_name,
-            key_label,
-            account_label,
-            fallback_provider_label,
-        )
-        for record, user_name, key_label, account_label, fallback_provider_label in rows
-    ]
-    return ListUsageResponse(items=items, total=total, limit=request.limit, offset=request.offset)
-
-
-@router.get(
-    "/activity",
-    response_model=ActivityResponse,
-    responses={
-        200: {"description": "Activity series retrieved successfully"},
-        401: {"description": "Admin authentication required"},
-    },
-)
 def activity(
     rng: TimeRange = Depends(TimeRange.get_request),  # noqa: B008
     _: str = Depends(security.require_admin),  # noqa: B008
@@ -525,14 +457,6 @@ def activity(
     return ActivityResponse(granularity=granularity, points=points, user_names=user_names)
 
 
-@router.get(
-    "/hourly",
-    response_model=HourlyResponse,
-    responses={
-        200: {"description": "Hour-of-day distribution retrieved successfully"},
-        401: {"description": "Admin authentication required"},
-    },
-)
 def hourly(
     rng: TimeRange = Depends(TimeRange.get_request),  # noqa: B008
     _: str = Depends(security.require_admin),  # noqa: B008
@@ -586,129 +510,6 @@ def hourly(
     return HourlyResponse(points=points, users=users)
 
 
-@router.get(
-    "/by-user",
-    response_model=ByUserResponse,
-    responses={
-        200: {"description": "Per-user usage retrieved successfully"},
-        401: {"description": "Admin authentication required"},
-    },
-)
-def by_user(
-    rng: TimeRange = Depends(TimeRange.get_request),  # noqa: B008
-    _: str = Depends(security.require_admin),  # noqa: B008
-    db: Session = Depends(get_db),  # noqa: B008
-) -> ByUserResponse:
-    """Per-user totals (tokens, requests, last activity) over the range, busiest first.
-
-    The range condition lives in the JOIN (not WHERE) so every user is still listed when no user filter is selected,
-    with sums limited to the window. A user filter narrows the roster itself to prevent unrelated zero-usage users.
-    """
-    join_on = and_(UsageRecordDb.user_id == UserDb.id, *_scope_clauses(rng.start, rng.end, rng.user_id, rng.model))
-    query = db.query(
-        UserDb.id.label("user_id"),
-        UserDb.name.label("user_name"),
-        _tokens_sum().label("tokens"),
-        func.count(UsageRecordDb.id).label("requests"),
-        func.max(UsageRecordDb.created_at).label("last_used_at"),
-        func.coalesce(func.sum(UsageRecordDb.input_tokens), 0).label("input_tokens"),
-        func.coalesce(func.sum(UsageRecordDb.output_tokens), 0).label("output_tokens"),
-        func.avg(UsageRecordDb.tokens_per_second).label("average_tps"),
-    ).outerjoin(UsageRecordDb, join_on)
-    if rng.user_id is not None:
-        query = query.filter(UserDb.id == rng.user_id)
-    rows = query.group_by(UserDb.id, UserDb.name).order_by(_tokens_sum().desc()).all()
-
-    users = [
-        UserUsage(
-            user_id=row.user_id,
-            user_name=row.user_name,
-            requests=int(row.requests or 0),
-            tokens=int(row.tokens or 0),
-            input_tokens=int(row.input_tokens or 0),
-            output_tokens=int(row.output_tokens or 0),
-            last_used_at=row.last_used_at,
-        )
-        for row in rows
-    ]
-    return ByUserResponse(users=users)
-
-
-@router.get(
-    "/distributions",
-    response_model=DistributionResponse,
-    responses={
-        200: {"description": "Token distribution retrieved successfully"},
-        401: {"description": "Admin authentication required"},
-    },
-)
-def distributions(
-    rng: TimeRange = Depends(TimeRange.get_request),  # noqa: B008
-    _: str = Depends(security.require_admin),  # noqa: B008
-    db: Session = Depends(get_db),  # noqa: B008
-) -> DistributionResponse:
-    """Percentile breakdown (min, P25, P50, P75, P90, P95, max) of per-request input and output tokens over the range."""
-    clauses = _scope_clauses(rng.start, rng.end, rng.user_id, rng.model)
-
-    row = (
-        db.query(
-            func.count(UsageRecordDb.id).label("total"),
-            func.coalesce(func.min(UsageRecordDb.input_tokens), 0),
-            func.coalesce(func.percentile_cont(0.25).within_group(UsageRecordDb.input_tokens), 0),
-            func.coalesce(func.percentile_cont(0.50).within_group(UsageRecordDb.input_tokens), 0),
-            func.coalesce(func.percentile_cont(0.75).within_group(UsageRecordDb.input_tokens), 0),
-            func.coalesce(func.percentile_cont(0.90).within_group(UsageRecordDb.input_tokens), 0),
-            func.coalesce(func.percentile_cont(0.95).within_group(UsageRecordDb.input_tokens), 0),
-            func.coalesce(func.max(UsageRecordDb.input_tokens), 0),
-            func.coalesce(func.min(UsageRecordDb.output_tokens), 0),
-            func.coalesce(func.percentile_cont(0.25).within_group(UsageRecordDb.output_tokens), 0),
-            func.coalesce(func.percentile_cont(0.50).within_group(UsageRecordDb.output_tokens), 0),
-            func.coalesce(func.percentile_cont(0.75).within_group(UsageRecordDb.output_tokens), 0),
-            func.coalesce(func.percentile_cont(0.90).within_group(UsageRecordDb.output_tokens), 0),
-            func.coalesce(func.percentile_cont(0.95).within_group(UsageRecordDb.output_tokens), 0),
-            func.coalesce(func.max(UsageRecordDb.output_tokens), 0),
-        )
-        .filter(*clauses)
-        .one()
-    )
-
-    total = int(row[0])
-    zero = PercentileBreakdown(min=0, p25=0, p50=0, p75=0, p90=0, p95=0, max=0)
-    if total == 0:
-        return DistributionResponse(input_tokens=zero, output_tokens=zero, total_requests=0)
-
-    return DistributionResponse(
-        input_tokens=PercentileBreakdown(
-            min=int(row[1]),
-            p25=int(row[2]),
-            p50=int(row[3]),
-            p75=int(row[4]),
-            p90=int(row[5]),
-            p95=int(row[6]),
-            max=int(row[7]),
-        ),
-        output_tokens=PercentileBreakdown(
-            min=int(row[8]),
-            p25=int(row[9]),
-            p50=int(row[10]),
-            p75=int(row[11]),
-            p90=int(row[12]),
-            p95=int(row[13]),
-            max=int(row[14]),
-        ),
-        total_requests=total,
-    )
-
-
-@router.get(
-    "/model-mix",
-    response_model=ModelMixResponse,
-    response_model_exclude_none=True,
-    responses={
-        200: {"description": "Per-user model breakdown retrieved successfully"},
-        401: {"description": "Admin authentication required"},
-    },
-)
 def model_mix(
     rng: TimeRange = Depends(TimeRange.get_request),  # noqa: B008
     _: str = Depends(security.require_admin),  # noqa: B008
@@ -760,14 +561,6 @@ def model_mix(
     return ModelMixResponse(users=users)
 
 
-@router.get(
-    "/thinking-level-mix",
-    response_model=ThinkingLevelMixResponse,
-    responses={
-        200: {"description": "Per-user thinking-level breakdown retrieved successfully"},
-        401: {"description": "Admin authentication required"},
-    },
-)
 def thinking_level_mix(
     rng: TimeRange = Depends(TimeRange.get_request),  # noqa: B008
     _: str = Depends(security.require_admin),  # noqa: B008

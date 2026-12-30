@@ -30,7 +30,6 @@ from app.utils.models.api import (
     OAuthStartResponse,
     RateLimitResetCreditsResponse,
     ReauthCompleteRequest,
-    ReorderAccountsRequest,
     UpdateAccountRequest,
 )
 from app.utils.postgres import AccountDb, UsageRecordDb, get_db
@@ -278,30 +277,6 @@ def list_accounts(
     if changed:
         db.commit()
     return ListAccountsResponse(accounts=_build_accounts(db, accounts))
-
-
-@router.put("/priorities", response_model=ListAccountsResponse)
-def reorder_accounts(
-    request: ReorderAccountsRequest,
-    _: str = Depends(security.require_admin),  # noqa: B008
-    db: Session = Depends(get_db),  # noqa: B008
-) -> ListAccountsResponse:
-    """Atomically replace the complete account priority order."""
-    accounts = db.query(AccountDb).all()
-    requested = request.account_ids
-    if len(requested) != len(set(requested)) or set(requested) != {account.id for account in accounts}:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Priority order must contain every account exactly once.",
-        )
-    by_id = {account.id: account for account in accounts}
-    now = datetime.now(timezone.utc)
-    for priority, account_id in enumerate(requested, start=1):
-        by_id[account_id].priority = priority
-        by_id[account_id].updated_at = now
-    db.commit()
-    ordered = [by_id[account_id] for account_id in requested]
-    return ListAccountsResponse(accounts=_build_accounts(db, ordered))
 
 
 @router.put("/priorities/bulk", response_model=ListAccountsResponse)

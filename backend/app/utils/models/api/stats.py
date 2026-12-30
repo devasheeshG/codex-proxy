@@ -105,37 +105,6 @@ class UsageRecord(BaseModel):
         )
 
 
-# GET /stats/usage
-
-
-class ListUsageRequest(BaseModel):
-    limit: int
-    offset: int
-    start: Optional[datetime]
-    end: Optional[datetime]
-    user_id: Optional[uuid.UUID]
-    model: Optional[str]
-
-    @classmethod
-    def get_request(
-        cls,
-        limit: int = Query(default=50, ge=1, le=100),
-        offset: int = Query(default=0, ge=0),
-        start: Optional[datetime] = Query(default=None, description="Inclusive lower bound (ISO 8601, UTC)."),
-        end: Optional[datetime] = Query(default=None, description="Exclusive upper bound (ISO 8601, UTC)."),
-        user_id: Optional[uuid.UUID] = Query(default=None, description="Filter to a single user."),
-        model: Optional[str] = Query(default=None, description="Filter to a single effective model."),
-    ) -> ListUsageRequest:
-        return cls(limit=limit, offset=offset, start=start, end=end, user_id=user_id, model=model)
-
-
-class ListUsageResponse(BaseModel):
-    items: List[UsageRecord]
-    total: int
-    limit: int
-    offset: int
-
-
 # GET /stats/overview
 
 
@@ -174,7 +143,7 @@ class OverviewResponse(BaseModel):
     average_tps: Optional[float] = None
 
 
-# GET /stats/activity
+# activity panel of GET /stats/dashboard
 
 
 class TokenDistributionPoint(BaseModel):
@@ -211,7 +180,7 @@ class ActivityResponse(BaseModel):
     points: List[ActivityPoint]
 
 
-# GET /stats/hourly
+# hourly panel of GET /stats/dashboard
 
 
 class HourlyUserSlice(BaseModel):
@@ -237,24 +206,7 @@ class HourlyResponse(BaseModel):
     users: List[HourlyUser] = []
 
 
-# GET /stats/by-user
-
-
-class UserUsage(BaseModel):
-    user_id: uuid.UUID
-    user_name: Optional[str]
-    requests: int
-    tokens: int
-    input_tokens: int
-    output_tokens: int
-    last_used_at: Optional[datetime]
-
-
-class ByUserResponse(BaseModel):
-    users: List[UserUsage]
-
-
-# GET /stats/model-mix
+# model-mix panel of GET /stats/dashboard
 
 
 class ModelSlice(BaseModel):
@@ -276,7 +228,7 @@ class ModelMixResponse(BaseModel):
     users: List[UserModelMix]
 
 
-# GET /stats/thinking-level-mix
+# thinking-level-mix panel of GET /stats/dashboard
 
 
 class ThinkingLevelSlice(BaseModel):
@@ -295,22 +247,3 @@ class UserThinkingLevelMix(BaseModel):
 
 class ThinkingLevelMixResponse(BaseModel):
     users: List[UserThinkingLevelMix]
-
-
-# GET /stats/distributions
-
-
-class PercentileBreakdown(BaseModel):
-    min: int
-    p25: int
-    p50: int
-    p75: int
-    p90: int
-    p95: int
-    max: int
-
-
-class DistributionResponse(BaseModel):
-    input_tokens: PercentileBreakdown
-    output_tokens: PercentileBreakdown
-    total_requests: int

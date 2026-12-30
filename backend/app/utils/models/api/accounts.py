@@ -144,10 +144,6 @@ class ListEgressTargetsResponse(BaseModel):
     targets: List[EgressTargetInfo]
 
 
-class ReorderAccountsRequest(BaseModel):
-    account_ids: List[uuid.UUID]
-
-
 class BulkPriorityRequest(BaseModel):
     account_ids: List[uuid.UUID] = Field(min_length=1)
     priority: int = Field(ge=1)

@@ -7,6 +7,7 @@ import pytest
 
 from app.utils.postgres import UsageRecordDb
 from app.utils.postgres.base import SessionFactory
+from tests.helpers import stats_section
 
 
 def test_activity_model_tps_buckets_filters_and_missing_measurements(client, admin_headers):
@@ -41,7 +42,7 @@ def test_activity_model_tps_buckets_filters_and_missing_measurements(client, adm
         add(user_ids[0], "model-a", 4, 999)  # Outside the requested range.
         db.commit()
     params = dict(start="2026-10-01T00:00:00Z", end="2026-10-01T04:00:00Z", user_id=str(user_ids[0]))
-    response = client.get("/api/v1/stats/activity", headers=admin_headers, params=params)
+    response = stats_section(client, "activity", headers=admin_headers, params=params)
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["granularity"] == "hour"
@@ -49,9 +50,9 @@ def test_activity_model_tps_buckets_filters_and_missing_measurements(client, adm
     assert body["points"][1]["model_tps"] == {"model-a": 30.0, "model-b": 80.0}
     assert body["points"][0]["model_tps"] == {}
     assert body["points"][2]["model_tps"] == {}
-    filtered = client.get("/api/v1/stats/activity", headers=admin_headers, params={**params, "model": "model-b"}).json()
+    filtered = stats_section(client, "activity", headers=admin_headers, params={**params, "model": "model-b"}).json()
     assert filtered["points"][1]["model_tps"] == {"model-b": 80.0}
-    daily = client.get("/api/v1/stats/activity", headers=admin_headers, params={**params, "end": "2026-10-04T00:00:00Z"}).json()
+    daily = stats_section(client, "activity", headers=admin_headers, params={**params, "end": "2026-10-04T00:00:00Z"}).json()
     assert daily["granularity"] == "day"
     assert daily["points"][0]["model_tps"]["model-a"] == pytest.approx((20 + 40 + 999) / 3, abs=0.01)
     assert daily["points"][1]["model_tps"] == {}

@@ -26,7 +26,7 @@ def test_overview_member_gets_analytics_without_management_access(client, admin_
     profile = client.get("/api/v1/auth/me", headers=headers)
     assert profile.status_code == 200
     assert profile.json()["permissions"] == ["analytics:read"]
-    assert client.get("/api/v1/lookups/users", headers=headers).status_code == 200
+    assert client.get("/api/v1/lookups", headers=headers).status_code == 200
     assert client.get("/api/v1/lookups", headers=headers).status_code == 200
     assert client.get("/api/v1/stats/dashboard", headers=headers).status_code == 200
     assert client.get("/api/v1/accounts", headers=headers).status_code == 403
@@ -96,7 +96,6 @@ def test_reauth_permission_blocks_all_other_account_mutations(client, admin_head
         ("POST", "/accounts/oauth/start", {}),
         ("POST", "/accounts/oauth/complete", {}),
         ("PUT", f"/accounts/{account_id}", {"label": "changed", "auto_limit_reset_enabled": True}),
-        ("PUT", "/accounts/priorities", {"account_ids": [str(account_id)]}),
         ("PUT", "/accounts/priorities/bulk", {}),
         ("POST", f"/accounts/{account_id}/enable", {}),
         ("POST", f"/accounts/{account_id}/disable", {}),

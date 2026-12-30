@@ -27,7 +27,7 @@ def test_explicit_same_value_override_survives_reload_and_preset_edit(client, ad
     assert response.status_code == 200, response.text
     assert reloaded()["preset_overrides"] == [field]
     assert reloaded()[field] == user[field]
-    cleared = client.delete(f"{path}/preset-overrides/{field}", headers=admin_headers)
+    cleared = client.put(path, headers=admin_headers, json={"clear_preset_overrides": [field]})
     assert cleared.status_code == 200, cleared.text
     assert reloaded()["preset_overrides"] == []
 
@@ -58,7 +58,7 @@ def test_devasheesh_marker_is_repaired_and_protection_survives_clear(client, adm
     stored = next(u for u in client.get("/api/v1/users", headers=admin_headers).json()["users"] if u["id"] == user["id"])
     assert stored["allow_extended_context"] is True
     assert stored["preset_overrides"] == ["allow_extended_context"]
-    cleared = client.delete(f"/api/v1/users/{user['id']}/preset-overrides/allow_extended_context", headers=admin_headers)
+    cleared = client.put(f"/api/v1/users/{user['id']}", headers=admin_headers, json={"clear_preset_overrides": ["allow_extended_context"]})
     assert cleared.status_code == 200, cleared.text
     assert cleared.json()["user"]["allow_extended_context"] is True
     assert cleared.json()["user"]["preset_overrides"] == ["allow_extended_context"]

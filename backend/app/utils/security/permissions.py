@@ -92,8 +92,6 @@ def required_permission(path: str, method: str) -> str | None:
             return "proxy_users:delete"
         return "proxy_users:write"
     if normalized.startswith("/users"):
-        if "/preset-overrides/" in normalized or normalized.endswith("/preset"):
-            return "proxy_users:write"
         if "/keys/" in normalized:
             if method == "GET":
                 return "api_keys:read"

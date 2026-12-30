@@ -15,6 +15,7 @@ from app.routes import proxy
 from app.utils import account_limiter, crypto, openai_fallbacks
 from app.utils.postgres import OpenAIFallbackDb, UsageRecordDb
 from app.utils.postgres.base import SessionFactory
+from tests.helpers import stats_section
 
 
 def _create(client, admin_headers, **overrides):
@@ -209,7 +210,7 @@ def test_stream_recovery_waits_for_pool_before_fallback(
         assert (usage.account_id == waiting_account) == slot_frees
         user_id = str(usage.user_id)
 
-    activity = client.get("/api/v1/stats/activity", params={"user_id": user_id}, headers=admin_headers)
+    activity = stats_section(client, "activity", params={"user_id": user_id}, headers=admin_headers)
     assert activity.status_code == 200, activity.text
     points = activity.json()["points"]
     assert sum(point["pooled_failure_requests_by_user"].get(user_id, 0) for point in points) == int(not slot_frees)

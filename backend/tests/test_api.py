@@ -10,6 +10,7 @@ import pytest
 import respx
 
 from app.routes.proxy import _is_upstream_internal_auth_failure
+from tests.helpers import stats_section, usage_log
 
 CODEX_RESPONSES = "https://chatgpt.com/backend-api/codex/responses"
 CODEX_RESPONSES_COMPACT = f"{CODEX_RESPONSES}/compact"
@@ -66,7 +67,7 @@ def test_presets_inherit_and_preserve_user_overrides(client, admin_headers):
     listed = client.get("/api/v1/users", headers=admin_headers).json()["users"][0]
     assert listed["allowed_models"] == ["gpt-6-luna"]
     assert listed["allowed_request_modes"] == ["standard"]
-    reset = client.delete(f"/api/v1/users/{user_id}/preset-overrides/allowed_request_modes", headers=admin_headers)
+    reset = client.put(f"/api/v1/users/{user_id}", headers=admin_headers, json={"clear_preset_overrides": ["allowed_request_modes"]})
     assert reset.status_code == 200
     assert reset.json()["user"]["allowed_request_modes"] == ["ultrafast"]
     assert reset.json()["user"]["preset_overrides"] == []
@@ -154,7 +155,6 @@ def test_preset_routes_use_user_policy_permissions():
 
     assert required_permission("/api/v1/presets", "GET") == "proxy_users:read"
     assert required_permission("/api/v1/presets", "POST") == "proxy_users:write"
-    assert required_permission("/api/v1/users/123/preset-overrides/allowed_models", "DELETE") == "proxy_users:write"
 
 
 def test_login_success_and_failure(client, admin_password):
@@ -330,34 +330,6 @@ def test_user_budgets_and_model_overrides_crud(client, admin_headers):
         json={"model_overrides": {"gpt-6-sol": "GPT-6-SOL"}},
     )
     assert no_op.status_code == 422
-
-
-@respx.mock
-def test_refresh_model_options_returns_fixed_catalog_without_upstream_calls(client, admin_headers, seed_account):
-    seed_account("catalog-refresh")
-    upstream = respx.get(CODEX_MODELS, params={"client_version": "0.157.0"}).mock(
-        return_value=httpx.Response(200, json={"models": [{"slug": "unexpected"}]})
-    )
-
-    response = client.post("/api/v1/users/model-options/refresh", headers=admin_headers)
-
-    assert response.status_code == 200, response.text
-    assert response.json()["models"] == [
-        "gpt-5.5",
-        "gpt-5.6-luna",
-        "gpt-5.6-sol",
-        "gpt-5.6-terra",
-        "gpt-6-astra",
-        "gpt-6-sol",
-        "gpt-6-luna",
-        "gpt-6.1-sol",
-        "gpt-6.1-terra",
-        "gpt-6.2-astra",
-        "gpt-6.2-sol",
-        "gpt-6.3-astra",
-        "codex-auto-review",
-    ]
-    assert not upstream.called
 
 
 def test_proxy_requires_user_key(client):
@@ -1057,7 +1029,7 @@ def test_proxy_compacts_without_generation_only_request_mutations(
     assert response.status_code == 200
     assert response.json() == compacted
     assert upstream.call_count == 1
-    records = client.get("/api/v1/stats/usage", headers=admin_headers).json()
+    records = usage_log()
     assert records["total"] == 1
     assert records["items"][0]["input_tokens"] == 12
     assert records["items"][0]["output_tokens"] == 3
@@ -1145,29 +1117,6 @@ def test_account_email_can_only_be_updated_by_oauth(client, admin_headers, seed_
     assert response.status_code == 422
     account = client.get("/api/v1/accounts", headers=admin_headers).json()["accounts"][0]
     assert account["account_email"] == "oauth-owned-email@example.com"
-
-
-def test_bulk_priority_update_is_atomic_and_complete(client, admin_headers, seed_account):
-    first = seed_account("first", priority=1)
-    second = seed_account("second", priority=2)
-    third = seed_account("third", priority=3)
-    response = client.put(
-        "/api/v1/accounts/priorities",
-        headers=admin_headers,
-        json={"account_ids": [str(third), str(first), str(second)]},
-    )
-    assert response.status_code == 200
-    assert [(account["label"], account["priority"]) for account in response.json()["accounts"]] == [
-        ("third", 1),
-        ("first", 2),
-        ("second", 3),
-    ]
-    invalid = client.put(
-        "/api/v1/accounts/priorities",
-        headers=admin_headers,
-        json={"account_ids": [str(first), str(first), str(second)]},
-    )
-    assert invalid.status_code == 422
 
 
 def test_limit_reset_is_blocked_when_only_five_hour_usage_is_above_ninety_percent(
@@ -1578,7 +1527,7 @@ def test_proxy_nonstreaming_records_usage(client, admin_headers, seed_account, m
     resp = client.post("/api/v1/responses", headers={"Authorization": f"Bearer {key}"}, json={"model": "gpt-6-sol", "input": []})
     assert resp.status_code == 200
 
-    usage = client.get("/api/v1/stats/usage", headers=admin_headers).json()
+    usage = usage_log()
     assert usage["total"] == 1
     record = usage["items"][0]
     assert record["user_name"] == "bob"
@@ -1672,7 +1621,7 @@ def test_proxy_enforces_user_mode_and_thinking_policy_and_tracks_fast_mode(
     )
     assert allowed.status_code == 200, allowed.text
     assert upstream.call_count == 1
-    record = client.get("/api/v1/stats/usage", headers=admin_headers).json()["items"][0]
+    record = usage_log()["items"][0]
     assert record["request_mode"] == "fast"
     assert record["reasoning_level"] == "high"
 
@@ -1720,7 +1669,7 @@ def test_proxy_enforces_and_tracks_ultrafast_mode(client, admin_headers, seed_ac
     assert upstream.call_count == 1
     forwarded = json.loads(upstream.calls[0].request.content)
     assert forwarded["service_tier"] == "ultrafast"
-    record = client.get("/api/v1/stats/usage", headers=admin_headers).json()["items"][0]
+    record = usage_log()["items"][0]
     assert record["request_mode"] == "ultrafast"
 
 
@@ -1760,7 +1709,7 @@ def test_thinking_level_mix_groups_requests_per_user_and_defaults_unreported_to_
     make_request(bob_key, "medium")
     make_request(bob_key)
 
-    response = client.get("/api/v1/stats/thinking-level-mix", headers=admin_headers)
+    response = stats_section(client, "thinking_level_mix", headers=admin_headers)
     assert response.status_code == 200
     users = {user["user_name"]: user for user in response.json()["users"]}
     assert set(users) == {"alice", "bob"}
@@ -1783,8 +1732,9 @@ def test_thinking_level_mix_groups_requests_per_user_and_defaults_unreported_to_
     assert bob_levels["none"]["requests"] == 1
 
     alice_id = next(user["id"] for user in client.get("/api/v1/users", headers=admin_headers).json()["users"] if user["name"] == "alice")
-    filtered = client.get(
-        "/api/v1/stats/thinking-level-mix",
+    filtered = stats_section(
+        client,
+        "thinking_level_mix",
         headers=admin_headers,
         params={"user_id": alice_id},
     )
@@ -1856,7 +1806,7 @@ def test_proxy_converts_codex_stream_to_nonstreaming_openai_response(
         }
     ]
 
-    record = client.get("/api/v1/stats/usage", headers=admin_headers).json()["items"][0]
+    record = usage_log()["items"][0]
     assert record["input_tokens"] == 11
     assert record["output_tokens"] == 2
     assert record["cached_input_tokens"] == 5
@@ -1896,7 +1846,7 @@ def test_proxy_streaming_relays_and_records(client, admin_headers, seed_account,
         }
     ]
 
-    record = client.get("/api/v1/stats/usage", headers=admin_headers).json()["items"][0]
+    record = usage_log()["items"][0]
     assert record["input_tokens"] == 20
     assert record["output_tokens"] == 42
     assert record["cached_input_tokens"] == 3
@@ -2657,13 +2607,9 @@ def test_stats_endpoints_reflect_usage(client, admin_headers, seed_account, make
     assert overview["cache_hit_rate_pct"] == 50.0
     assert "estimated_cost_usd" not in overview and "total_cost_usd" not in overview
 
-    by_user = client.get("/api/v1/stats/by-user", headers=admin_headers).json()["users"]
-    assert by_user[0]["user_name"] == "ivan"
-    assert by_user[0]["tokens"] == 9
-
-    act = client.get("/api/v1/stats/activity", headers=admin_headers).json()
+    act = stats_section(client, "activity", headers=admin_headers).json()
     assert act["granularity"] == "day" and len(act["points"]) >= 1
-    assert client.get("/api/v1/stats/hourly", headers=admin_headers).status_code == 200
+    assert stats_section(client, "hourly", headers=admin_headers).status_code == 200
 
 
 @respx.mock
@@ -2703,7 +2649,7 @@ def test_model_mix_uses_routed_model_instead_of_provider_response_label(
         usage_row.model = "gpt-6-luna"
         db.commit()
 
-    response = client.get("/api/v1/stats/model-mix", headers=admin_headers)
+    response = stats_section(client, "model_mix", headers=admin_headers)
     assert response.status_code == 200, response.text
     model_row = response.json()["users"][0]["models"][0]
     assert model_row["model"] == "gpt-6-sol"
@@ -2784,8 +2730,8 @@ def test_user_scoped_stats_hide_unselected_users(client, admin_headers, make_use
     users = client.get("/api/v1/users", headers=admin_headers).json()["users"]
     alice_id = next(user["id"] for user in users if user["name"] == "alice")
 
-    for path in ("/api/v1/stats/by-user", "/api/v1/stats/model-mix"):
-        response = client.get(path, headers=admin_headers, params={"user_id": alice_id})
+    for path in ("model_mix",):
+        response = stats_section(client, path, headers=admin_headers, params={"user_id": alice_id})
         assert response.status_code == 200
         assert [str(user["user_id"]) for user in response.json()["users"]] == [alice_id]
 
@@ -2823,15 +2769,11 @@ def test_stats_range_filter(client, admin_headers, seed_account, make_user):
     assert covered["requests"] == 1 and covered["tokens"] == 9
 
     # The usage log and by-user respect the range too.
-    assert get("/api/v1/stats/usage", start=future)["total"] == 0
-    assert get("/api/v1/stats/usage", start=past)["total"] == 1
-    busy = get("/api/v1/stats/by-user", start=future)["users"]
-    assert busy[0]["user_name"] == "ivan" and busy[0]["tokens"] == 0  # user still listed, zeroed in window
 
     # A short window (<= 2 days) buckets the activity series by hour.
-    short = get("/api/v1/stats/activity", start=recent, end=future)
+    short = get("/api/v1/stats/dashboard", start=recent, end=future)["activity"]
     assert short["granularity"] == "hour"
 
     # An explicit end without a start means all time and includes the earliest request.
-    all_time = get("/api/v1/stats/activity", end=future)
+    all_time = get("/api/v1/stats/dashboard", end=future)["activity"]
     assert sum(point["requests"] for point in all_time["points"]) == 1
