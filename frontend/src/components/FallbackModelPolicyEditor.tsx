@@ -24,9 +24,13 @@ export function FallbackModelPolicyEditor({
     const selected = value.allowed_models ?? value.denied_models;
     const available = [...new Set(models)].sort((a, b) => a.localeCompare(b));
     const filter = query.trim().toLowerCase();
-    const visible = available.filter(
-        (model) => !selected.includes(model) && model.toLowerCase().includes(filter),
-    );
+    // Selected models lead, so the current choice can be read at a glance.
+    const visible = [...new Set([...selected, ...available])]
+        .filter((model) => model.toLowerCase().includes(filter))
+        .sort(
+            (a, b) =>
+                Number(selected.includes(b)) - Number(selected.includes(a)) || a.localeCompare(b),
+        );
 
     function changeMode(allow: boolean) {
         setQuery("");
@@ -75,30 +79,6 @@ export function FallbackModelPolicyEditor({
                     {selected.length} selected
                 </span>
             </div>
-            {selected.length > 0 && (
-                <div
-                    role="group"
-                    aria-label="Selected fallback models"
-                    className="flex flex-wrap gap-1.5"
-                >
-                    {[...selected]
-                        .sort((a, b) => a.localeCompare(b))
-                        .map((model) => (
-                            <button
-                                key={model}
-                                type="button"
-                                aria-label={`Remove ${model} from selection`}
-                                onClick={() => toggle(model)}
-                                className="border-brand-500/40 bg-brand-500/10 text-fog-100 hover:bg-brand-500/20 inline-flex max-w-full items-center gap-2 rounded-md border px-2.5 py-1 font-mono text-xs"
-                            >
-                                <span className="min-w-0 break-all">{model}</span>
-                                <span aria-hidden className="shrink-0">
-                                    ×
-                                </span>
-                            </button>
-                        ))}
-                </div>
-            )}
             {available.length > 8 && (
                 <TextInput
                     aria-label="Filter fallback models"
@@ -115,28 +95,26 @@ export function FallbackModelPolicyEditor({
                 <div
                     role="group"
                     aria-labelledby={`${id}-models`}
-                    className="border-ink-700 divide-ink-800 bg-ink-900/40 max-h-44 divide-y overflow-y-auto rounded-md border"
+                    className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
                 >
                     {visible.map((model) => (
-                        <button
+                        <label
                             key={model}
-                            type="button"
-                            aria-label={`Add ${model} to selection`}
-                            onClick={() => toggle(model)}
-                            className="text-fog-200 hover:bg-ink-800 flex w-full items-center gap-2 px-3 py-2 text-left text-xs"
+                            className="border-ink-700 bg-ink-900/60 text-fog-200 hover:border-ink-500 hover:text-fog-100 flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-xs transition-colors"
                         >
-                            <span aria-hidden className="text-fog-400 w-4 shrink-0 text-center">
-                                +
-                            </span>
-                            <span className="min-w-0 flex-1 font-mono break-all">{model}</span>
-                        </button>
+                            <input
+                                type="checkbox"
+                                checked={selected.includes(model)}
+                                onChange={() => toggle(model)}
+                                className="accent-brand-500 h-4 w-4 shrink-0"
+                            />
+                            <span className="break-all">{model}</span>
+                        </label>
                     ))}
                 </div>
             ) : (
                 <p className="text-fog-400 text-xs">
-                    {filter
-                        ? "No additional models match your search."
-                        : "No additional models available."}
+                    {filter ? "No models match your search." : "No models available."}
                 </p>
             )}
             {selected.length === 0 && (
