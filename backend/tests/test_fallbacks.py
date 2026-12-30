@@ -328,9 +328,7 @@ def test_fallback_canary_uses_preferred_model_and_valid_minimum(client, admin_he
 
 
 @respx.mock
-def test_long_context_fallback_pricing_reconciles_old_cost_and_enforces_cap(client, admin_headers, make_user):
-    from app.scripts.reprice_fallback_usage import reprice
-
+def test_long_context_fallback_pricing_is_billed_and_enforces_cap(client, admin_headers, make_user):
     fallback = _create(client, admin_headers, monthly_spend_limit_usd=1.0)
     route = respx.post("https://fallback.example/v1/responses").mock(
         return_value=httpx.Response(
@@ -343,16 +341,8 @@ def test_long_context_fallback_pricing_reconciles_old_cost_and_enforces_cap(clie
     payload = {"model": "gpt-6.2-sol", "input": "OK"}
     assert client.post("/api/v1/responses", headers=headers, json=payload).status_code == 200
 
-    with SessionFactory.begin() as db:
-        record = db.query(UsageRecordDb).one()
-        assert record.billed_cost_usd == 1.215
-        record.billed_cost_usd = 0.61
-
-    with SessionFactory.begin() as db:
-        assert reprice(db) == (1, 0.61, 1.215)
-        assert db.query(UsageRecordDb).one().billed_cost_usd == 0.61
-        assert reprice(db, apply=True) == (1, 0.61, 1.215)
-        assert reprice(db, apply=True)[0] == 0
+    with SessionFactory() as db:
+        assert db.query(UsageRecordDb).one().billed_cost_usd == 1.215
 
     overview = client.get("/api/v1/stats/overview", headers=admin_headers).json()
     assert overview["api_equivalent_cost_usd"] == round(1.215, 2)

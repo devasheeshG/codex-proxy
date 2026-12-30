@@ -7,7 +7,7 @@ from collections import Counter
 from datetime import datetime, timezone
 
 from alembic.config import Config
-from sqlalchemy import inspect, text
+from sqlalchemy import bindparam, inspect, text
 
 from alembic import command
 from app.utils import egress, provider_types
@@ -90,6 +90,13 @@ def _sync_fallback_provider_types() -> None:
                 text("UPDATE openai_fallbacks SET provider_type = :type, model_map_json = :map WHERE id = :id"),
                 {"type": provider_type, "map": model_map, "id": row["id"]},
             )
+
+
+def _default_unpinned_egress(connection, table: str, target_id: str) -> None:
+    """Keep every usable pin; move only rows with no target, or one that is gone or disabled."""
+    usable = [target.id for target in egress.get_pool().targets() if target.enabled]
+    statement = text(f"UPDATE {table} SET egress_target_id = :target_id WHERE egress_target_id IS NULL OR egress_target_id NOT IN :usable")
+    connection.execute(statement.bindparams(bindparam("usable", expanding=True)), {"target_id": target_id, "usable": usable})
 
 
 def sync_canonical_schema() -> None:
@@ -305,17 +312,11 @@ def sync_canonical_schema() -> None:
         if "egress_target_id" not in account_columns:
             connection.execute(text("ALTER TABLE accounts ADD COLUMN egress_target_id VARCHAR(128)"))
         default_egress_target = egress.get_pool().default_target().id
-        connection.execute(
-            text("UPDATE accounts SET egress_target_id = :target_id"),
-            {"target_id": default_egress_target},
-        )
+        _default_unpinned_egress(connection, "accounts", default_egress_target)
         fallback_columns = {column["name"] for column in inspect(connection).get_columns("openai_fallbacks")}
         if "egress_target_id" not in fallback_columns:
             connection.execute(text("ALTER TABLE openai_fallbacks ADD COLUMN egress_target_id VARCHAR(128)"))
-        connection.execute(
-            text("UPDATE openai_fallbacks SET egress_target_id = :target_id"),
-            {"target_id": default_egress_target},
-        )
+        _default_unpinned_egress(connection, "openai_fallbacks", default_egress_target)
 
         inspector = inspect(connection)
         usage_columns = {column["name"] for column in inspector.get_columns("usage_records")}
