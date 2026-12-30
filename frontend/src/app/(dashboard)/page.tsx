@@ -470,7 +470,7 @@ export default function OverviewPage() {
                             <div className="text-fog-300 mt-3.5 text-sm font-medium">
                                 API-equivalent value delivered
                             </div>
-                            <div className="mt-4 flex gap-6">
+                            <div className="mt-auto flex gap-6 pt-6">
                                 <div>
                                     <div className="text-fog-100 font-mono text-lg tabular-nums">
                                         {formatTokens(stats.tokens)}
