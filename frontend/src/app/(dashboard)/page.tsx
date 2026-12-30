@@ -488,10 +488,6 @@ export default function OverviewPage() {
                                     </div>
                                 </div>
                             </div>
-                            <p className="border-brand-500/55 text-fog-400 mt-auto border-l-2 pt-4 pl-3 font-serif text-xs italic">
-                                Flat-rate subscriptions, measured at list API prices — value
-                                delivered, not money owed.
-                            </p>
                         </div>
                         <div className="border-ink-700 border-t p-5 lg:border-t-0 lg:border-l">
                             <div className="mb-2 flex items-center justify-between gap-2">
