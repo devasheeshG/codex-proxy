@@ -49,6 +49,8 @@ import {
     StackedBarChart,
     StackSeries,
 } from "@/components/Charts";
+import { SpendCard } from "@/components/SpendCard";
+import { SPEND_MOCK_DATA } from "@/components/spendMockData";
 import { UsageLimitsCard } from "@/components/UsageLimitsCard";
 import { RequestAnalyticsCard } from "@/components/RequestAnalyticsCard";
 import {
@@ -522,6 +524,8 @@ export default function OverviewPage() {
                             )}
                         </div>
                     </Card>
+
+                    <SpendCard data={SPEND_MOCK_DATA} />
 
                     <UsageLimitsCard stats={stats} />
 
