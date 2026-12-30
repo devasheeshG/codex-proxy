@@ -200,6 +200,7 @@ def list_events(
                 "duration_ms": usage_row.duration_ms,
                 "tokens_per_second": usage_row.tokens_per_second,
                 "reasoning_level": usage_row.reasoning_level,
+                "request_mode": usage_row.request_mode,
             }
         if row.account_id:
             metadata["account_name"] = account_names.get(row.account_id, "Deleted account")

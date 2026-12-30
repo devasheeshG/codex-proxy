@@ -553,7 +553,7 @@ export default function EventsPage() {
                     <div className="text-fog-400 p-6 text-sm">No events in this range.</div>
                 ) : (
                     <div className="overflow-x-auto overscroll-x-contain">
-                        <table className="w-full min-w-[1720px] text-left text-sm">
+                        <table className="w-full min-w-[1820px] text-left text-sm">
                             <thead className="bg-ink-850 text-fog-400 border-ink-700 border-b text-xs uppercase">
                                 <tr>
                                     {[
@@ -561,6 +561,7 @@ export default function EventsPage() {
                                         "User",
                                         "Model",
                                         "Thinking",
+                                        "Mode",
                                         "Account / provider",
                                         "Operation",
                                         groupBy === "request" ? "Request / event" : "Event",
@@ -701,6 +702,9 @@ export default function EventsPage() {
                                                                             m.reasoning_level ??
                                                                             "—",
                                                                     )}
+                                                                </td>
+                                                                <td className="text-fog-300 w-24 min-w-24 px-3 py-3 text-xs whitespace-nowrap capitalize">
+                                                                    {String(m.request_mode ?? "—")}
                                                                 </td>
                                                                 <td className="text-fog-400 w-80 max-w-80 min-w-80 px-3 py-3 font-mono text-xs whitespace-normal">
                                                                     <span className="block [overflow-wrap:anywhere] break-words">
