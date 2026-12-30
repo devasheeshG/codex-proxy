@@ -1092,7 +1092,7 @@ async def _send_fallback_candidate(
 ) -> httpx.Response:
     lease = account_limiter.try_acquire(
         provider.id,
-        settings.MAX_CONCURRENT_REQUESTS_PER_ACCOUNT,
+        settings.FALLBACK_MAX_CONCURRENT_REQUESTS,
         getattr(request.state, "user_priority", 1),
     )
     url = openai_fallbacks.endpoint(provider, upstream_path)
@@ -2164,171 +2164,200 @@ async def proxy_responses(
 
     # Pay-as-you-go credentials are true fallbacks: they are considered only
     # after every eligible ChatGPT subscription account has failed or exhausted.
+    # A busy or rate-limited provider is waited for, as pooled accounts are.
     excluded_fallbacks: Set[uuid.UUID] = set()
+    rejected_fallbacks: Set[uuid.UUID] = set()
+    busy_fallbacks: Set[uuid.UUID] = set()
     fallback_attempts = db.query(OpenAIFallbackDb).count() if user_allows_fallback(user, request_model) else 0
-    for _ in range(fallback_attempts):
-        if response is not None:
-            break
-        fallback = openai_fallbacks.select_provider(
-            db,
-            excluded_fallbacks,
-            model=str(request_model) if request_model else None,
-        )
-        if fallback is None:
-            break
-        if await request.is_disconnected():
-            raise HTTPException(status_code=499, detail="Client disconnected before API fallback.")
-        _emit_event(request, "fallback.attempt", user_id=user.id, api_key_id=key.id, fallback_provider_id=fallback.id)
-        try:
-            candidate = await _send_fallback_with_egress(
-                request,
-                fallback_body,
-                upstream_path,
-                fallback,
+    fallback_deadline = None
+    fallback_model = str(request_model) if request_model else None
+    while response is None and fallback_attempts:
+        excluded_fallbacks = set(rejected_fallbacks)
+        for _ in range(fallback_attempts):
+            if response is not None:
+                break
+            fallback = openai_fallbacks.select_provider(
+                db,
+                excluded_fallbacks,
+                model=str(request_model) if request_model else None,
             )
-        except account_limiter.AccountBusy:
-            logger.info("Fallback provider %s is at its in-flight request ceiling; trying the next provider", fallback.label)
-            excluded_fallbacks.add(fallback.id)
-            _emit_event(
-                request,
-                "fallback.busy",
-                user_id=user.id,
-                api_key_id=key.id,
-                fallback_provider_id=fallback.id,
-                message="Per-provider concurrency ceiling reached",
-            )
-            continue
-        except Exception as exc:  # noqa: BLE001
-            logger.exception("Fallback provider %s failed before receiving a response", fallback.label)
-            openai_fallbacks.mark_cooldown(fallback, 60, f"Request failed: {exc}")
-            db.commit()
-            excluded_fallbacks.add(fallback.id)
-            _emit_event(request, "fallback.error", user_id=user.id, api_key_id=key.id, fallback_provider_id=fallback.id, message=str(exc))
-            continue
-
-        if await _is_capacity_unavailable(candidate):
-            _emit_event(
-                request,
-                "fallback.capacity",
-                user_id=user.id,
-                api_key_id=key.id,
-                fallback_provider_id=fallback.id,
-                status_code=candidate.status_code,
-                message="Provider reported model capacity",
-            )
-            await candidate.aclose()
-            openai_fallbacks.mark_cooldown(fallback, 60, "Upstream reported model capacity.")
-            logger.warning(
-                "Fallback provider %s received explicit model-capacity response; cooling down and failing over",
-                fallback.label,
-            )
-            db.commit()
-            excluded_fallbacks.add(fallback.id)
-            model_rejected = bool(request_model) or model_rejected
-            continue
-
-        # Match subscription routing: an HTTP 200 SSE error is not a usable
-        # response and must never be forwarded to an SDK as a fatal provider
-        # event. It receives a short transient circuit, not a quota cooldown.
-        if getattr(candidate, "_proxy_pre_output_failure", False) or candidate.extensions.get("proxy_pre_output_failure", False):
-            failure_status = candidate.status_code
-            await candidate.aclose()
-            openai_fallbacks.mark_cooldown(
-                fallback,
-                max(1, settings.TRANSIENT_UPSTREAM_COOLDOWN_SECONDS),
-                "Transient pre-output provider failure.",
-            )
-            db.commit()
-            excluded_fallbacks.add(fallback.id)
-            _emit_event(
-                request,
-                "fallback.transient_error",
-                user_id=user.id,
-                api_key_id=key.id,
-                fallback_provider_id=fallback.id,
-                status_code=failure_status,
-                message="Fallback emitted a retryable pre-output failure; it was suppressed.",
-                metadata={"failure_class": "transient_upstream"},
-            )
-            continue
-
-        if candidate.status_code in {400, 401, 404}:
-            error = (await candidate.aread()).decode(errors="replace")
-            unknown = provider_types.is_unknown_model(candidate.status_code, error)
-            denied = candidate.status_code == 401 and provider_types.is_permission_denial(error)
-            if unknown or denied:
-                await candidate.aclose()
+            if fallback is None:
+                break
+            if await request.is_disconnected():
+                raise HTTPException(status_code=499, detail="Client disconnected before API fallback.")
+            if fallback.id not in busy_fallbacks:
+                _emit_event(request, "fallback.attempt", user_id=user.id, api_key_id=key.id, fallback_provider_id=fallback.id)
+            try:
+                candidate = await _send_fallback_with_egress(
+                    request,
+                    fallback_body,
+                    upstream_path,
+                    fallback,
+                )
+            except account_limiter.AccountBusy:
+                logger.info("Fallback provider %s is at its in-flight request ceiling; trying the next provider", fallback.label)
                 excluded_fallbacks.add(fallback.id)
-                model_rejected = True
+                if fallback.id not in busy_fallbacks:
+                    busy_fallbacks.add(fallback.id)
+                    _emit_event(
+                        request,
+                        "fallback.busy",
+                        user_id=user.id,
+                        api_key_id=key.id,
+                        fallback_provider_id=fallback.id,
+                        message="Per-provider concurrency ceiling reached",
+                    )
+                continue
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("Fallback provider %s failed before receiving a response", fallback.label)
+                openai_fallbacks.mark_cooldown(fallback, 60, f"Request failed: {exc}")
+                db.commit()
+                excluded_fallbacks.add(fallback.id)
+                _emit_event(request, "fallback.error", user_id=user.id, api_key_id=key.id, fallback_provider_id=fallback.id, message=str(exc))
+                continue
+
+            if await _is_capacity_unavailable(candidate):
                 _emit_event(
                     request,
-                    "fallback.error",
+                    "fallback.capacity",
                     user_id=user.id,
                     api_key_id=key.id,
                     fallback_provider_id=fallback.id,
                     status_code=candidate.status_code,
-                    message="Provider does not offer or permit this model",
+                    message="Provider reported model capacity",
+                )
+                await candidate.aclose()
+                openai_fallbacks.mark_cooldown(fallback, 60, "Upstream reported model capacity.")
+                logger.warning(
+                    "Fallback provider %s received explicit model-capacity response; cooling down and failing over",
+                    fallback.label,
+                )
+                db.commit()
+                excluded_fallbacks.add(fallback.id)
+                model_rejected = bool(request_model) or model_rejected
+                continue
+
+            # Match subscription routing: an HTTP 200 SSE error is not a usable
+            # response and must never be forwarded to an SDK as a fatal provider
+            # event. It receives a short transient circuit, not a quota cooldown.
+            if getattr(candidate, "_proxy_pre_output_failure", False) or candidate.extensions.get("proxy_pre_output_failure", False):
+                failure_status = candidate.status_code
+                await candidate.aclose()
+                openai_fallbacks.mark_cooldown(
+                    fallback,
+                    max(1, settings.TRANSIENT_UPSTREAM_COOLDOWN_SECONDS),
+                    "Transient pre-output provider failure.",
+                )
+                db.commit()
+                excluded_fallbacks.add(fallback.id)
+                _emit_event(
+                    request,
+                    "fallback.transient_error",
+                    user_id=user.id,
+                    api_key_id=key.id,
+                    fallback_provider_id=fallback.id,
+                    status_code=failure_status,
+                    message="Fallback emitted a retryable pre-output failure; it was suppressed.",
+                    metadata={"failure_class": "transient_upstream"},
                 )
                 continue
-        if candidate.status_code == 401:
-            await candidate.aclose()
-            openai_fallbacks.mark_invalid(
-                fallback,
-                f"Credential rejected with HTTP {candidate.status_code}.",
-            )
-            db.commit()
-            excluded_fallbacks.add(fallback.id)
-            continue
-        if candidate.status_code == 429 or candidate.status_code >= 500:
-            retry_after = _fallback_retry_after(candidate)
-            if candidate.status_code == 429:
-                retry_after = max(retry_after, rotation.parse_retry_after_body(await candidate.aread(), 60))
-            status_code = candidate.status_code
-            await candidate.aclose()
-            openai_fallbacks.mark_cooldown(
-                fallback,
-                retry_after,
-                f"Upstream returned HTTP {status_code}.",
-            )
-            db.commit()
-            excluded_fallbacks.add(fallback.id)
-            continue
-        if request_model and await _is_model_unavailable(candidate):
-            await candidate.aclose()
-            excluded_fallbacks.add(fallback.id)
-            model_rejected = True
-            continue
-        if candidate.status_code == 403:
-            await candidate.aclose()
-            openai_fallbacks.mark_cooldown(
-                fallback,
-                60,
-                "Upstream denied this request with HTTP 403.",
-            )
-            db.commit()
-            excluded_fallbacks.add(fallback.id)
-            continue
-        if await _is_empty_upstream_404(candidate):
-            await candidate.aclose()
-            openai_fallbacks.mark_cooldown(fallback, 60, "Upstream returned an empty HTTP 404.")
-            db.commit()
-            excluded_fallbacks.add(fallback.id)
-            continue
 
-        if candidate.is_success:
-            openai_fallbacks.mark_healthy(fallback)
-            db.commit()
-        response = candidate
-        chosen_fallback_id = fallback.id
-        _emit_event(
-            request,
-            "fallback.response_received",
-            user_id=user.id,
-            api_key_id=key.id,
-            fallback_provider_id=fallback.id,
-            status_code=candidate.status_code,
-        )
-        break
+            if candidate.status_code in {400, 401, 404}:
+                error = (await candidate.aread()).decode(errors="replace")
+                unknown = provider_types.is_unknown_model(candidate.status_code, error)
+                denied = candidate.status_code == 401 and provider_types.is_permission_denial(error)
+                if unknown or denied:
+                    await candidate.aclose()
+                    excluded_fallbacks.add(fallback.id)
+                    rejected_fallbacks.add(fallback.id)
+                    model_rejected = True
+                    _emit_event(
+                        request,
+                        "fallback.error",
+                        user_id=user.id,
+                        api_key_id=key.id,
+                        fallback_provider_id=fallback.id,
+                        status_code=candidate.status_code,
+                        message="Provider does not offer or permit this model",
+                    )
+                    continue
+            if candidate.status_code == 401:
+                await candidate.aclose()
+                openai_fallbacks.mark_invalid(
+                    fallback,
+                    f"Credential rejected with HTTP {candidate.status_code}.",
+                )
+                db.commit()
+                excluded_fallbacks.add(fallback.id)
+                continue
+            if candidate.status_code == 429 or candidate.status_code >= 500:
+                retry_after = _fallback_retry_after(candidate)
+                if candidate.status_code == 429:
+                    retry_after = max(retry_after, rotation.parse_retry_after_body(await candidate.aread(), retry_after))
+                status_code = candidate.status_code
+                await candidate.aclose()
+                openai_fallbacks.mark_cooldown(
+                    fallback,
+                    retry_after,
+                    f"Upstream returned HTTP {status_code}.",
+                )
+                db.commit()
+                excluded_fallbacks.add(fallback.id)
+                continue
+            if request_model and await _is_model_unavailable(candidate):
+                await candidate.aclose()
+                excluded_fallbacks.add(fallback.id)
+                rejected_fallbacks.add(fallback.id)
+                model_rejected = True
+                continue
+            if candidate.status_code == 403:
+                await candidate.aclose()
+                openai_fallbacks.mark_cooldown(
+                    fallback,
+                    60,
+                    "Upstream denied this request with HTTP 403.",
+                )
+                db.commit()
+                excluded_fallbacks.add(fallback.id)
+                rejected_fallbacks.add(fallback.id)
+                continue
+            if await _is_empty_upstream_404(candidate):
+                await candidate.aclose()
+                openai_fallbacks.mark_cooldown(fallback, 60, "Upstream returned an empty HTTP 404.")
+                db.commit()
+                excluded_fallbacks.add(fallback.id)
+                continue
+
+            if candidate.is_success:
+                openai_fallbacks.mark_healthy(fallback)
+                db.commit()
+            response = candidate
+            chosen_fallback_id = fallback.id
+            _emit_event(
+                request,
+                "fallback.response_received",
+                user_id=user.id,
+                api_key_id=key.id,
+                fallback_provider_id=fallback.id,
+                status_code=candidate.status_code,
+            )
+            break
+        if response is not None:
+            break
+        now = asyncio.get_running_loop().time()
+        first_wait = fallback_deadline is None
+        if first_wait:
+            fallback_deadline = now + max(0, settings.POOL_WAIT_TIMEOUT_SECONDS)
+        remaining = fallback_deadline - now
+        if remaining <= 0 or not openai_fallbacks.worth_waiting(db, fallback_model, rejected_fallbacks, remaining):
+            break
+        if first_wait:
+            _emit_event(request, "fallback.waiting", user_id=user.id, api_key_id=key.id, message="Waiting for an API fallback")
+        # Release the connection while waiting.
+        db.commit()
+        await asyncio.sleep(min(max(0.01, settings.POOL_WAIT_POLL_INTERVAL_SECONDS), remaining))
+        if await request.is_disconnected():
+            raise HTTPException(status_code=499, detail="Client disconnected while waiting for an API fallback.")
 
     if response is None:
         _emit_event(
@@ -2588,7 +2617,7 @@ async def proxy_responses(
         )
 
     async def stream_body():
-        nonlocal response, chosen_id, chosen_fallback_id
+        nonlocal response, chosen_id, chosen_fallback_id, fallback_deadline
         stream_started_at = time.perf_counter()
         accumulator = usage.StreamUsageAccumulator(
             fallback_model=request_model,
@@ -2653,7 +2682,20 @@ async def proxy_responses(
                             if user_allows_fallback(user, request_model):
                                 next_fallback = openai_fallbacks.select_provider(db, excluded_fallbacks, model=pool_model)
                         if next_account is None and next_fallback is None:
-                            break
+                            if not user_allows_fallback(user, request_model):
+                                break
+                            now = asyncio.get_running_loop().time()
+                            if fallback_deadline is None:
+                                fallback_deadline = now + max(0, settings.POOL_WAIT_TIMEOUT_SECONDS)
+                            remaining = fallback_deadline - now
+                            if remaining <= 0 or not openai_fallbacks.worth_waiting(db, pool_model, rejected_fallbacks, remaining):
+                                break
+                            db.commit()
+                            yield b": proxy waiting for capacity\n\n"
+                            await asyncio.sleep(min(max(0.01, settings.POOL_WAIT_POLL_INTERVAL_SECONDS), remaining))
+                            excluded_fallbacks.clear()
+                            excluded_fallbacks.update(rejected_fallbacks)
+                            continue
                         candidate = None
                         try:
                             if next_account is not None:
@@ -2688,6 +2730,8 @@ async def proxy_responses(
                                 elif next_account is not None:
                                     rotation.mark_cooldown(db, next_account, max(1, settings.TRANSIENT_UPSTREAM_COOLDOWN_SECONDS))
                                 else:
+                                    if candidate.status_code < 500 and candidate.status_code != 429:
+                                        rejected_fallbacks.add(next_fallback.id)
                                     openai_fallbacks.mark_cooldown(
                                         next_fallback, max(1, settings.TRANSIENT_UPSTREAM_COOLDOWN_SECONDS), "Retry response rejected before output"
                                     )

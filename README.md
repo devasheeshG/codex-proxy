@@ -307,6 +307,7 @@ rows together.
 | `account.error` | The request fails before a usable upstream response arrives. | — | The account is excluded for this request and routing continues. |
 | `account.response_received` | A pooled account has returned a response candidate. | Candidate | Account failover stops and the response is processed. |
 | `fallback.attempt` | A configured pay-as-you-go provider is tried after subscription accounts fail. | — | The fallback request is sent upstream. |
+| `fallback.waiting` | Every usable provider is busy or cooling down; the request is held for up to `POOL_WAIT_TIMEOUT_SECONDS`. | — | Providers are retried as slots free and cooldowns end. |
 | `fallback.busy` | A fallback provider reaches its concurrency ceiling. | — | Another fallback provider is tried, if available. |
 | `fallback.capacity` | A fallback provider reports model capacity/unavailability. | Upstream | The fallback is cooled down and another provider is tried. |
 | `fallback.transient_error` | A fallback emits a retryable pre-output error. | Upstream | A short circuit-breaker cooldown is applied. |
