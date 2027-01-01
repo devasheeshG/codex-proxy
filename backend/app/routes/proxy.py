@@ -330,6 +330,11 @@ _OUTPUT_EVENT_TYPES = frozenset(
 )
 _SSE_PREFETCH_SECONDS = 5.0
 _SSE_KEEPALIVE_SECONDS = 10.0
+# Yielded by a stream to drop what has been held back, just before it sends the failure.
+_DROP_HELD_OUTPUT = object()
+# Codex CLI only resets its idle timeout on a real event, not on an SSE comment.
+_RESPONSES_HEARTBEAT = b'event: response.in_progress\ndata: {"type":"response.in_progress"}\n\n'
+_CHAT_HEARTBEAT = b": proxy waiting for the input count\n\n"
 
 
 def _sse_event(frame: bytes) -> tuple[str, dict]:
@@ -549,6 +554,27 @@ def _emit_event(
             message=message,
             metadata=merged_metadata,
         )
+
+
+async def _hold_until_counted(frames, heartbeat: bytes):
+    """Keep a stream back until its input count is known, so an over-long request yields no output."""
+    held: list[bytes] = []
+    sent_at = time.monotonic()
+    try:
+        async for frame in frames:
+            if frame is _DROP_HELD_OUTPUT:
+                held.clear()
+                continue
+            silent = frame.startswith(b":")
+            if not silent:
+                held.append(frame)
+            if silent or time.monotonic() - sent_at >= _SSE_KEEPALIVE_SECONDS:
+                yield heartbeat
+                sent_at = time.monotonic()
+        for frame in held:
+            yield frame
+    finally:
+        await frames.aclose()
 
 
 def _terminal_failure_frame(request_id: str, accumulator: usage.StreamUsageAccumulator, code: str, message: str) -> bytes:
@@ -2547,6 +2573,7 @@ async def proxy_responses(
                     if input_limit and accumulator.usage.input_tokens > input_limit:
                         rejected_for = accumulator.usage.input_tokens
                         message = _input_limit_message(input_limit, rejected_for)
+                        yield _DROP_HELD_OUTPUT
                         for translated in translator.feed(_terminal_failure_frame(request_id, accumulator, "context_length_exceeded", message)):
                             yield translated
                         break
@@ -2585,7 +2612,7 @@ async def proxy_responses(
 
         response_headers = {header: value for header, value in response_headers.items() if header.lower() != "content-type"}
         return StreamingResponse(
-            chat_stream_body(),
+            _hold_until_counted(chat_stream_body(), _CHAT_HEARTBEAT) if input_limit else chat_stream_body(),
             status_code=response_status,
             headers=response_headers,
             media_type="text/event-stream",
@@ -2667,6 +2694,7 @@ async def proxy_responses(
                         if input_limit and accumulator.usage.input_tokens > input_limit:
                             rejected_for = accumulator.usage.input_tokens
                             message = _input_limit_message(input_limit, rejected_for)
+                            yield _DROP_HELD_OUTPUT
                             yield _terminal_failure_frame(request_id, accumulator, "context_length_exceeded", message)
                             break
                         yield _restore_requested_model_in_sse_frame(chunk, requested_model)
@@ -2864,7 +2892,7 @@ async def proxy_responses(
 
     response_headers = {header: value for header, value in response_headers.items() if header.lower() != "content-type"}
     return StreamingResponse(
-        stream_body(),
+        _hold_until_counted(stream_body(), _RESPONSES_HEARTBEAT) if input_limit else stream_body(),
         status_code=response_status,
         headers=response_headers,
         media_type="text/event-stream",
