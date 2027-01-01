@@ -57,7 +57,8 @@ export function resolveTimeRange(range: TimeRange, now = new Date()): TimeRange 
         return { start, end, label: preset.label };
     }
     if (preset.kind === "month") {
-        const start = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+        // UTC, like spend caps and provider bills, whatever the viewer's timezone.
+        const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
         return { start, end, label: preset.label };
     }
     return { end, label: preset.label };
