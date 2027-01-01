@@ -29,6 +29,7 @@ from app.utils import (
     chat_completions,
     egress,
     events,
+    input_limit,
     notifications,
     openai_fallbacks,
     provider_health,
@@ -896,6 +897,48 @@ def _enforce_request_policy(
             raise HTTPException(status_code=403, detail=f"Thinking level is not allowed for model '{model_id}'.")
 
 
+async def _enforce_input_limit(
+    request: Request,
+    user: UserDb,
+    key: ApiKeyDb,
+    body: object,
+    body_bytes: int,
+    *,
+    chat: bool,
+) -> Optional[Response]:
+    """Refuse a request whose input is larger than this user may send in one call."""
+    limit = user.max_input_tokens
+    code = "context_length_exceeded"
+    param = "messages" if chat else "input"
+    estimated = None
+    if not isinstance(body, dict):
+        code = "invalid_json"
+        message = "This user has an input limit, so the request body must be an uncompressed JSON object."
+    elif reference := next((name for name in ("previous_response_id", "conversation", "prompt") if body.get(name)), None):
+        code, param = "unsupported_parameter", reference
+        message = f"This user has an input limit, so '{reference}' is not supported. Send the full input with each request."
+    else:
+        if body_bytes * input_limit.MAX_TOKENS_PER_BYTE <= limit:
+            return None
+        estimated = await asyncio.to_thread(input_limit.estimate_tokens, body)
+        if estimated <= limit:
+            return None
+        message = (
+            f"This model's maximum context length is {limit} tokens for this user, but the request has about {estimated} input tokens. "
+            "Reduce the length of the input (context_length_exceeded)."
+        )
+    _emit_event(
+        request,
+        "request.rejected",
+        user_id=user.id,
+        api_key_id=key.id,
+        status_code=status.HTTP_400_BAD_REQUEST,
+        message=message,
+        metadata={"max_input_tokens": limit, "estimated_input_tokens": estimated},
+    )
+    return _openai_error_response(message, status.HTTP_400_BAD_REQUEST, error_type="invalid_request_error", param=param, code=code)
+
+
 def _enforce_model_policy(user: UserDb, model: object) -> None:
     """Apply the per-user model allowlist to every model-aware proxy operation."""
     allowed_models = request_policy.decode_models(user.allowed_models_json)
@@ -1210,7 +1253,7 @@ async def proxy_models(
 
     _, client_supplied_version = _model_catalog_url(request)
     catalog = _filter_model_catalog(
-        codex_catalog(allow_extended_context=bool(user.allow_extended_context)),
+        codex_catalog(max_input_tokens=user.max_input_tokens),
         request_policy.decode_models(user.allowed_models_json),
     )
     response_body = catalog if client_supplied_version else _openai_model_catalog(catalog)
@@ -1725,6 +1768,7 @@ async def proxy_responses(
     client_requested_stream = False
     chat_metadata: Optional[chat_completions.ChatRequestMetadata] = None
     codex_run_context: dict[str, str] = {}
+    parsed_request: object = None
     try:
         parsed_request = json.loads(body)
         if is_chat_completion:
@@ -1797,7 +1841,8 @@ async def proxy_responses(
                         }
                     ]
                     request_changed = True
-            if request_changed:
+            # Forward exactly what the input limit measured (duplicate JSON keys collapse here).
+            if request_changed or user.max_input_tokens:
                 body = json.dumps(parsed_request, separators=(",", ":")).encode()
                 if operation != "create":
                     fallback_body = body
@@ -1831,6 +1876,10 @@ async def proxy_responses(
         reasoning_level=request_reasoning,
         request_mode=request_mode,
     )
+    if user.max_input_tokens:
+        rejection = await _enforce_input_limit(request, user, key, parsed_request, len(body), chat=is_chat_completion)
+        if rejection is not None:
+            return rejection
 
     # Exhausted accounts are excluded by normal selection. Recover one only
     # when no remaining account can serve this model.

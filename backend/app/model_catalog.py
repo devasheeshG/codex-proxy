@@ -53,20 +53,19 @@ def configured_model_ids(raw: str | None = None) -> tuple[str, ...]:
 def codex_catalog(
     model_ids: Iterable[str] | None = None,
     *,
-    allow_extended_context: bool = False,
+    max_input_tokens: int | None = None,
 ) -> dict[str, list[dict[str, object]]]:
-    """Return a per-user Codex catalog with an explicit context ceiling."""
+    """Return a per-user Codex catalog so the client compacts before it reaches the user's limit."""
     ids = configured_model_ids() if model_ids is None else tuple(model_ids)
-    context_window = request_policy.EXTENDED_CONTEXT_WINDOW if allow_extended_context else request_policy.DEFAULT_CONTEXT_WINDOW
-    models = []
-    for model_id in ids:
-        model = {
+    context_window = min(max_input_tokens or request_policy.MAX_CONTEXT_WINDOW, request_policy.MAX_CONTEXT_WINDOW)
+    models = [
+        {
             "slug": model_id,
             "context_window": context_window,
             "max_context_window": context_window,
             "effective_context_window_percent": 95,
+            "auto_compact_token_limit": context_window * 9 // 10,
         }
-        if allow_extended_context:
-            model["auto_compact_token_limit"] = request_policy.EXTENDED_CONTEXT_AUTO_COMPACT_TOKEN_LIMIT
-        models.append(model)
+        for model_id in ids
+    ]
     return {"models": models}

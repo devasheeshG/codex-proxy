@@ -12,7 +12,7 @@ from app.utils.postgres import ProxyEventDb, UserDb, get_db_cm
 logger = get_logger()
 
 
-FAILED_REQUEST_EVENTS = ("response.failed", "response.interrupted", "request.exhausted")
+FAILED_REQUEST_EVENTS = ("response.failed", "response.interrupted", "request.exhausted", "request.rejected")
 REQUEST_OUTCOME_EVENTS = ("response.completed", "response.returned", *FAILED_REQUEST_EVENTS)
 
 

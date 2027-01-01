@@ -393,7 +393,7 @@ export interface Preset {
     model_overrides: Record<string, string>;
     model_reasoning_levels: Record<string, ReasoningLevel[]>;
     model_request_modes: Record<string, RequestMode[]>;
-    allow_extended_context: boolean;
+    max_input_tokens: number | null;
 }
 
 export interface User {
@@ -424,7 +424,7 @@ export interface User {
     preset_overrides: string[];
     model_reasoning_levels: Record<string, ReasoningLevel[]>;
     model_request_modes: Record<string, RequestMode[]>;
-    allow_extended_context: boolean;
+    max_input_tokens: number | null;
     last_used_at: string | null;
     created_at: string;
     total_tokens: number;

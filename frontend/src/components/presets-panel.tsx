@@ -8,6 +8,7 @@ import {
     FallbackModelPolicyEditor,
 } from "@/components/FallbackModelPolicyEditor";
 import { Preset, ReasoningLevel, RequestMode } from "@/lib/types";
+import { MaxInputTokensField } from "@/components/MaxInputTokensField";
 import { Button, Field, Modal, SelectMenu, TextInput } from "@/components/ui";
 
 const LEVELS: ReasoningLevel[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -277,9 +278,7 @@ function PresetModal({
     const [modelModes, setModelModes] = useState<Record<string, RequestMode[]>>(
         preset?.model_request_modes ?? {},
     );
-    const [allowExtendedContext, setAllowExtendedContext] = useState(
-        preset?.allow_extended_context ?? false,
-    );
+    const [maxInputTokens, setMaxInputTokens] = useState(String(preset?.max_input_tokens ?? ""));
     const [useGlobalThinking, setUseGlobalThinking] = useState(
         !preset || Object.keys(preset.model_reasoning_levels).length === 0,
     );
@@ -311,7 +310,7 @@ function PresetModal({
                           ]),
                       ),
                 model_request_modes: modelModes,
-                allow_extended_context: allowExtendedContext,
+                max_input_tokens: maxInputTokens.trim() ? Math.floor(Number(maxInputTokens)) : null,
             };
             if (preset) await api.updatePreset(preset.id, payload);
             else await api.createPreset(payload);
@@ -345,21 +344,7 @@ function PresetModal({
                         models={models}
                     />
                 )}
-                <label className="border-ink-700 bg-ink-900/50 text-fog-200 flex items-start gap-2.5 rounded-md border px-3 py-2.5 text-sm">
-                    <input
-                        type="checkbox"
-                        checked={allowExtendedContext}
-                        onChange={(event) => setAllowExtendedContext(event.target.checked)}
-                        className="accent-brand-500 mt-0.5 h-4 w-4 shrink-0"
-                    />
-                    <span>
-                        <span className="block">Allow 1M context window</span>
-                        <span className="text-fog-400 mt-0.5 block text-xs">
-                            Advertise a one-million-token Codex context window to users assigned
-                            this preset.
-                        </span>
-                    </span>
-                </label>
+                <MaxInputTokensField value={maxInputTokens} onChange={setMaxInputTokens} />
                 <Field label="Preset name">
                     <TextInput
                         value={name}

@@ -11,6 +11,7 @@ import { Check, ChevronRight, KeyRound, ListChecks, Pencil, Search, Trash2 } fro
 import { api, API_BASE_URL, ApiError } from "@/lib/api";
 import { ApiKey, ReasoningLevel, RequestMode, User } from "@/lib/types";
 import type { FallbackModelPolicy, Preset } from "@/lib/types";
+import { MaxInputTokensField } from "@/components/MaxInputTokensField";
 import {
     DEFAULT_FALLBACK_MODEL_POLICY,
     FallbackModelPolicyEditor,
@@ -141,7 +142,7 @@ const PRESET_OVERRIDE_LABELS: Record<string, string> = {
     model_overrides: "Model rewrites overridden",
     model_reasoning_levels: "Per-model thinking overridden",
     model_request_modes: "Per-model modes overridden",
-    allow_extended_context: "Extended context overridden",
+    max_input_tokens: "Max input overridden",
 };
 
 function PolicyBadges({ user, presetName }: { user: User; presetName?: string }) {
@@ -154,6 +155,11 @@ function PolicyBadges({ user, presetName }: { user: User; presetName?: string })
         <span className="inline-flex flex-wrap gap-1.5">
             <Badge tone={user.preset_id ? "brand" : "neutral"}>
                 {user.preset_id ? `Preset: ${presetName ?? "Applied"}` : "No preset"}
+            </Badge>
+            <Badge tone="neutral">
+                {user.max_input_tokens
+                    ? `Max input ${formatTokens(user.max_input_tokens)}`
+                    : "No input limit"}
             </Badge>
             {overrideLabels.map((label) => (
                 <Badge key={label} tone="neutral">
@@ -219,8 +225,8 @@ function UserPolicyFields({
     onModelReasoning,
     modelModes,
     onModelModes,
-    allowExtendedContext,
-    onAllowExtendedContext,
+    maxInputTokens,
+    onMaxInputTokens,
 }: {
     modelOptions: string[];
     fallbackEnabled: boolean;
@@ -240,8 +246,8 @@ function UserPolicyFields({
     onModelReasoning: (value: Record<string, ReasoningLevel[]>) => void;
     modelModes: Record<string, RequestMode[]>;
     onModelModes: (value: Record<string, RequestMode[]>) => void;
-    allowExtendedContext: boolean;
-    onAllowExtendedContext: (value: boolean) => void;
+    maxInputTokens: string;
+    onMaxInputTokens: (value: string) => void;
 }) {
     const show = (field: string) => !visible || visible.includes(field);
     return (
@@ -264,22 +270,8 @@ function UserPolicyFields({
                     models={modelOptions}
                 />
             )}
-            {show("allow_extended_context") && (
-                <label className="border-ink-700 bg-ink-900/50 text-fog-200 flex items-start gap-2.5 rounded-md border px-3 py-2.5 text-sm">
-                    <input
-                        type="checkbox"
-                        checked={allowExtendedContext}
-                        onChange={(e) => onAllowExtendedContext(e.target.checked)}
-                        className="accent-brand-500 mt-0.5 h-4 w-4 shrink-0"
-                    />
-                    <span>
-                        <span className="block">Allow 1M context window</span>
-                        <span className="text-fog-400 mt-0.5 block text-xs">
-                            Use the 1,000,000-token Codex window for this policy. Off uses the
-                            standard 272k window.
-                        </span>
-                    </span>
-                </label>
+            {show("max_input_tokens") && (
+                <MaxInputTokensField value={maxInputTokens} onChange={onMaxInputTokens} />
             )}
             {show("allowed_models") && (
                 <div className="space-y-2">
@@ -1287,8 +1279,8 @@ function CreateUserModal({
     const [modelModes, setModelModes] = useState<Record<string, RequestMode[]>>(
         presets[0]?.model_request_modes ?? {},
     );
-    const [allowExtendedContext, setAllowExtendedContext] = useState(
-        presets[0]?.allow_extended_context ?? false,
+    const [maxInputTokens, setMaxInputTokens] = useState(
+        String(presets[0]?.max_input_tokens ?? ""),
     );
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -1318,7 +1310,7 @@ function CreateUserModal({
                           allowed_reasoning_levels: reasoningLevels,
                           model_reasoning_levels: modelReasoning,
                           model_request_modes: modelModes,
-                          allow_extended_context: allowExtendedContext,
+                          max_input_tokens: parseLimitInput(maxInputTokens),
                       }
                     : {}),
             });
@@ -1375,7 +1367,7 @@ function CreateUserModal({
                                 setReasoningLevels(preset.allowed_reasoning_levels);
                                 setModelReasoning(preset.model_reasoning_levels);
                                 setModelModes(preset.model_request_modes);
-                                setAllowExtendedContext(preset.allow_extended_context);
+                                setMaxInputTokens(String(preset.max_input_tokens ?? ""));
                             }
                         }}
                         options={[
@@ -1404,8 +1396,8 @@ function CreateUserModal({
                         onModelReasoning={setModelReasoning}
                         modelModes={modelModes}
                         onModelModes={setModelModes}
-                        allowExtendedContext={allowExtendedContext}
-                        onAllowExtendedContext={setAllowExtendedContext}
+                        maxInputTokens={maxInputTokens}
+                        onMaxInputTokens={setMaxInputTokens}
                     />
                 )}
 
@@ -1571,7 +1563,7 @@ function EditUserModal({
     const [modelModes, setModelModes] = useState<Record<string, RequestMode[]>>({
         ...user.model_request_modes,
     });
-    const [allowExtendedContext, setAllowExtendedContext] = useState(user.allow_extended_context);
+    const [maxInputTokens, setMaxInputTokens] = useState(String(user.max_input_tokens ?? ""));
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -1621,8 +1613,8 @@ function EditUserModal({
                 ...(shouldUseOverride("model_request_modes")
                     ? { model_request_modes: modelModes }
                     : {}),
-                ...(shouldUseOverride("allow_extended_context")
-                    ? { allow_extended_context: allowExtendedContext }
+                ...(shouldUseOverride("max_input_tokens")
+                    ? { max_input_tokens: parseLimitInput(maxInputTokens) ?? 0 }
                     : {}),
             });
             onSaved(updated);
@@ -1739,7 +1731,7 @@ function EditUserModal({
                                 setReasoningLevels(preset.allowed_reasoning_levels);
                                 setModelReasoning(preset.model_reasoning_levels);
                                 setModelModes(preset.model_request_modes);
-                                setAllowExtendedContext(preset.allow_extended_context);
+                                setMaxInputTokens(String(preset.max_input_tokens ?? ""));
                             }
                         }}
                         options={[
@@ -1765,7 +1757,7 @@ function EditUserModal({
                                 ["model_overrides", "Model rewrites"],
                                 ["model_reasoning_levels", "Per-model thinking levels"],
                                 ["model_request_modes", "Per-model request modes"],
-                                ["allow_extended_context", "1M context window"],
+                                ["max_input_tokens", "Max input tokens"],
                             ] as const
                         ).map(([field, label]) => (
                             <label
@@ -1804,8 +1796,8 @@ function EditUserModal({
                         onModelReasoning={setModelReasoning}
                         modelModes={modelModes}
                         onModelModes={setModelModes}
-                        allowExtendedContext={allowExtendedContext}
-                        onAllowExtendedContext={setAllowExtendedContext}
+                        maxInputTokens={maxInputTokens}
+                        onMaxInputTokens={setMaxInputTokens}
                     />
                 )}
 

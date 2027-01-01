@@ -21,6 +21,7 @@ import { formatCompactNumber, formatDateTime } from "@/lib/format";
 const EVENT_TYPES = [
     "request.received",
     "request.exhausted",
+    "request.rejected",
     "account.attempt",
     "account.busy",
     "account.capacity",
@@ -51,6 +52,7 @@ const AUTO_REFRESH_KEY = "dashboard_auto_refresh";
 const REFRESH_SECS_KEY = "dashboard_refresh_secs";
 const rowTone = (type: string) =>
     type.includes("exhausted") ||
+    type.includes("rejected") ||
     type.includes("error") ||
     type.includes("capacity") ||
     type.includes("failed") ||

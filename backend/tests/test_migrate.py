@@ -34,6 +34,8 @@ def test_sync_canonical_schema_adds_post_squash_columns_to_existing_tables():
             )
         )
         connection.execute(text("ALTER TABLE users DROP COLUMN allowed_models_json"))
+        connection.execute(text("ALTER TABLE users DROP COLUMN max_input_tokens"))
+        connection.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS allow_extended_context BOOLEAN NOT NULL DEFAULT FALSE"))
         for column_name in user_policy_columns:
             connection.execute(text(f"ALTER TABLE users DROP COLUMN {column_name}"))
         for column_name in quota_columns:
@@ -55,7 +57,10 @@ def test_sync_canonical_schema_adds_post_squash_columns_to_existing_tables():
     usage_columns = {column["name"] for column in inspect(engine).get_columns("usage_records")}
     assert "allowed_models_json" in user_columns
     assert user_policy_columns <= user_columns
-    assert "allow_extended_context" in user_columns
+    assert "max_input_tokens" in user_columns
+    with engine.begin() as connection:
+        limit = connection.execute(text("SELECT max_input_tokens FROM users WHERE name = 'legacy-all-modes'")).scalar_one()
+    assert limit == 272_000
     assert quota_columns <= account_columns
     assert "authenticated_override" in account_columns
     assert inspect(engine).has_table("openai_fallbacks")

@@ -92,6 +92,22 @@ def _sync_fallback_provider_types() -> None:
             )
 
 
+def _sync_input_limit_columns() -> None:
+    """Add per-request input limits, carrying over what the 1M context checkbox granted."""
+    for table in ("users", "presets"):
+        with engine.begin() as connection:
+            inspector = inspect(connection)
+            if not inspector.has_table(table) or "max_input_tokens" in {column["name"] for column in inspector.get_columns(table)}:
+                continue
+            connection.exec_driver_sql("SET LOCAL lock_timeout = '20s'")
+            connection.execute(text(f"ALTER TABLE {table} ADD COLUMN max_input_tokens INTEGER"))
+            connection.execute(text(f"UPDATE {table} SET max_input_tokens = CASE WHEN allow_extended_context THEN 1000000 ELSE 272000 END"))
+            if table == "users":
+                connection.execute(
+                    text("UPDATE users SET preset_overrides_json = replace(preset_overrides_json, 'allow_extended_context', 'max_input_tokens')")
+                )
+
+
 def _default_unpinned_egress(connection, table: str, target_id: str) -> None:
     """Keep every usable pin; move only rows with no target, or one that is gone or disabled."""
     usable = [target.id for target in egress.get_pool().targets() if target.enabled]
@@ -243,24 +259,6 @@ def sync_canonical_schema() -> None:
                     {"overrides": json.dumps(sorted(overrides)), "id": row["id"]},
                 )
 
-        # Devasheesh already relies on the extended Codex context. Preserve that
-        # access explicitly while making the new policy opt-in for everyone else.
-        connection.execute(text("UPDATE users SET allow_extended_context = TRUE WHERE lower(trim(name)) = 'devasheesh'"))
-
-        # Repair the protected user's existing override marker without
-        # changing other policy choices. Repeat migrations are idempotent.
-        for row in (
-            connection.execute(text("SELECT id, preset_overrides_json FROM users WHERE lower(trim(name)) = 'devasheesh' AND preset_id IS NOT NULL"))
-            .mappings()
-            .all()
-        ):
-            overrides = set(json.loads(row["preset_overrides_json"] or "[]"))
-            overrides.add("allow_extended_context")
-            connection.execute(
-                text("UPDATE users SET preset_overrides_json = :overrides WHERE id = :id"),
-                {"overrides": json.dumps(sorted(overrides)), "id": row["id"]},
-            )
-
         # Existing installations are already stamped at the squashed 001 head,
         # so additive fields introduced after the squash must be reconciled
         # here. The former monthly/session columns are intentionally left in
@@ -391,6 +389,7 @@ def sync_canonical_schema() -> None:
               AND u.created_at > t.started_at
         """)
         )
+    _sync_input_limit_columns()
 
 
 def main() -> None:

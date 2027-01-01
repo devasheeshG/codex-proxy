@@ -1,6 +1,6 @@
 from app.config import get_settings
 from app.model_catalog import CURRENT_GPT_MODEL_IDS, DEFAULT_MODEL_IDS, codex_catalog, configured_model_ids
-from app.utils.request_policy import DEFAULT_CONTEXT_WINDOW, EXTENDED_CONTEXT_AUTO_COMPACT_TOKEN_LIMIT, EXTENDED_CONTEXT_WINDOW
+from app.utils.request_policy import MAX_CONTEXT_WINDOW
 
 
 def test_model_allowlist_reads_comma_separated_environment(monkeypatch):
@@ -31,14 +31,12 @@ def test_default_catalog_includes_verified_legacy_model_but_not_unavailable_mode
     assert "gpt-6.1-sol" in DEFAULT_MODEL_IDS
 
 
-def test_context_catalog_is_per_user_and_explicit():
-    standard = codex_catalog(("gpt-6-sol",))
-    extended = codex_catalog(("gpt-6-sol",), allow_extended_context=True)
-    assert standard["models"][0]["context_window"] == DEFAULT_CONTEXT_WINDOW
-    assert standard["models"][0]["max_context_window"] == DEFAULT_CONTEXT_WINDOW
-    assert extended["models"][0]["context_window"] == EXTENDED_CONTEXT_WINDOW
-    assert extended["models"][0]["max_context_window"] == EXTENDED_CONTEXT_WINDOW
-    assert extended["models"][0]["auto_compact_token_limit"] == EXTENDED_CONTEXT_AUTO_COMPACT_TOKEN_LIMIT
+def test_context_catalog_follows_the_user_limit():
+    limited = codex_catalog(("gpt-6-sol",), max_input_tokens=200_000)["models"][0]
+    assert limited["context_window"] == limited["max_context_window"] == 200_000
+    assert limited["auto_compact_token_limit"] == 180_000
+    assert codex_catalog(("gpt-6-sol",))["models"][0]["context_window"] == MAX_CONTEXT_WINDOW
+    assert codex_catalog(("gpt-6-sol",), max_input_tokens=5_000_000)["models"][0]["context_window"] == MAX_CONTEXT_WINDOW
 
 
 def test_current_gpt_family_is_complete_and_priced():
