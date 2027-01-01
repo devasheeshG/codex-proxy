@@ -156,11 +156,6 @@ function PolicyBadges({ user, presetName }: { user: User; presetName?: string })
             <Badge tone={user.preset_id ? "brand" : "neutral"}>
                 {user.preset_id ? `Preset: ${presetName ?? "Applied"}` : "No preset"}
             </Badge>
-            <Badge tone="neutral">
-                {user.max_input_tokens
-                    ? `Max input ${formatTokens(user.max_input_tokens)}`
-                    : "No input limit"}
-            </Badge>
             {overrideLabels.map((label) => (
                 <Badge key={label} tone="neutral">
                     {label}
