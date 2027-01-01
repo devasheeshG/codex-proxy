@@ -5,7 +5,6 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv
-ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken
 
 # Set work directory
 WORKDIR /app
@@ -19,9 +18,6 @@ COPY pyproject.toml uv.lock /app/
 
 # Project initialization
 RUN uv sync --frozen --no-dev
-
-# Bake the tokenizer into the image so counting never needs the network at runtime.
-RUN uv run --no-sync python -c "import tiktoken; tiktoken.get_encoding('o200k_base')"
 
 # Copy application code
 COPY . .

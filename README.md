@@ -517,7 +517,7 @@ mapping and the approved company egress list.
 
 ### Context-window policy
 
-Each preset and user policy has a **Max input tokens per request** field. Requests estimated to be larger are rejected before they reach a provider, and the Codex model catalog advertises the same number as the context window. See [docs/feature-notes/40-context-window-policy.md](docs/feature-notes/40-context-window-policy.md).
+Each preset and user policy has a **Max input tokens per request** field. A request whose provider-reported input is larger is failed, and the Codex model catalog advertises the same number as the context window. See [docs/feature-notes/40-context-window-policy.md](docs/feature-notes/40-context-window-policy.md).
 
 Presets include **Allow API fallback providers**. Users inherit this setting unless they select a per-user fallback override. Clearing the override restores preset inheritance. The migration preserves existing user fallback permissions.
 

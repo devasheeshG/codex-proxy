@@ -29,7 +29,6 @@ from app.utils import (
     chat_completions,
     egress,
     events,
-    input_limit,
     notifications,
     openai_fallbacks,
     provider_health,
@@ -897,46 +896,42 @@ def _enforce_request_policy(
             raise HTTPException(status_code=403, detail=f"Thinking level is not allowed for model '{model_id}'.")
 
 
-async def _enforce_input_limit(
-    request: Request,
-    user: UserDb,
-    key: ApiKeyDb,
-    body: object,
-    body_bytes: int,
-    *,
-    chat: bool,
-) -> Optional[Response]:
-    """Refuse a request whose input is larger than this user may send in one call."""
-    limit = user.max_input_tokens
-    code = "context_length_exceeded"
-    param = "messages" if chat else "input"
-    estimated = None
-    if not isinstance(body, dict):
-        code = "invalid_json"
-        message = "This user has an input limit, so the request body must be an uncompressed JSON object."
-    elif reference := next((name for name in ("previous_response_id", "conversation", "prompt") if body.get(name)), None):
-        code, param = "unsupported_parameter", reference
-        message = f"This user has an input limit, so '{reference}' is not supported. Send the full input with each request."
-    else:
-        if body_bytes * input_limit.MAX_TOKENS_PER_BYTE <= limit:
-            return None
-        estimated = await asyncio.to_thread(input_limit.estimate_tokens, body)
-        if estimated <= limit:
-            return None
-        message = (
-            f"This model's maximum context length is {limit} tokens for this user, but the request has about {estimated} input tokens. "
-            "Reduce the length of the input (context_length_exceeded)."
-        )
+def _is_compaction(request: Request, upstream_path: str, run_context: Mapping[str, str], body: bytes) -> bool:
+    """Whether this request only summarises history so the client can continue."""
+    if upstream_path == "/responses/compact":
+        return True
+    metadata = request.headers.get("x-codex-turn-metadata")
+    try:
+        client_metadata = json.loads(body).get("client_metadata")
+        if isinstance(client_metadata, Mapping):
+            metadata = client_metadata.get("x-codex-turn-metadata") or metadata
+        return json.loads(metadata).get("request_kind") == "compaction"
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def _input_limit_message(limit: int, used: int) -> str:
+    return (
+        f"This model's maximum context length is {limit} tokens for this user, but the request used {used} input tokens. "
+        "Reduce the length of the input (context_length_exceeded)."
+    )
+
+
+def _reject_over_limit(request: Request, key: ApiKeyDb, limit: int, used: int, account_id, fallback_id) -> str:
+    """Record that an answered request is being failed for its size, and say why."""
+    message = _input_limit_message(limit, used)
     _emit_event(
         request,
         "request.rejected",
-        user_id=user.id,
+        user_id=key.user_id,
         api_key_id=key.id,
+        account_id=account_id,
+        fallback_provider_id=fallback_id,
         status_code=status.HTTP_400_BAD_REQUEST,
         message=message,
-        metadata={"max_input_tokens": limit, "estimated_input_tokens": estimated},
+        metadata={"max_input_tokens": limit, "input_tokens": used},
     )
-    return _openai_error_response(message, status.HTTP_400_BAD_REQUEST, error_type="invalid_request_error", param=param, code=code)
+    return message
 
 
 def _enforce_model_policy(user: UserDb, model: object) -> None:
@@ -1768,7 +1763,6 @@ async def proxy_responses(
     client_requested_stream = False
     chat_metadata: Optional[chat_completions.ChatRequestMetadata] = None
     codex_run_context: dict[str, str] = {}
-    parsed_request: object = None
     try:
         parsed_request = json.loads(body)
         if is_chat_completion:
@@ -1841,8 +1835,7 @@ async def proxy_responses(
                         }
                     ]
                     request_changed = True
-            # Forward exactly what the input limit measured (duplicate JSON keys collapse here).
-            if request_changed or user.max_input_tokens:
+            if request_changed:
                 body = json.dumps(parsed_request, separators=(",", ":")).encode()
                 if operation != "create":
                     fallback_body = body
@@ -1876,10 +1869,12 @@ async def proxy_responses(
         reasoning_level=request_reasoning,
         request_mode=request_mode,
     )
-    if user.max_input_tokens:
-        rejection = await _enforce_input_limit(request, user, key, parsed_request, len(body), chat=is_chat_completion)
-        if rejection is not None:
-            return rejection
+    input_limit = user.max_input_tokens
+    # Codex retries an over-long compaction after dropping a single history item,
+    # every retry billed in full. A compaction is what brings the session back
+    # under the limit, so it is let through.
+    if not is_chat_completion and _is_compaction(request, upstream_path, codex_run_context, body):
+        input_limit = None
 
     # Exhausted accounts are excluded by normal selection. Recover one only
     # when no remaining account can serve this model.
@@ -2498,6 +2493,15 @@ async def proxy_responses(
                 media_type="application/json",
                 background=background_tasks,
             )
+        if input_limit and parsed_usage.input_tokens > input_limit:
+            return _openai_error_response(
+                _reject_over_limit(request, key, input_limit, parsed_usage.input_tokens, chosen_id, chosen_fallback_id),
+                status.HTTP_400_BAD_REQUEST,
+                error_type="invalid_request_error",
+                param="messages" if is_chat_completion else "input",
+                code="context_length_exceeded",
+                background=background_tasks,
+            )
         _rewrite_client_model_fields(terminal_response, requested_model)
         response_headers = {header: value for header, value in response_headers.items() if header.lower() != "content-type"}
         response_body: object = terminal_response
@@ -2535,9 +2539,17 @@ async def proxy_responses(
                 started_at=stream_started_at,
             )
             finished = False
+            rejected_for = None
             try:
                 async for chunk in _iter_sanitized_sse(response):
                     accumulator.feed(chunk)
+                    # Usage arrives with the final event; fail the request in its place.
+                    if input_limit and accumulator.usage.input_tokens > input_limit:
+                        rejected_for = accumulator.usage.input_tokens
+                        message = _input_limit_message(input_limit, rejected_for)
+                        for translated in translator.feed(_terminal_failure_frame(request_id, accumulator, "context_length_exceeded", message)):
+                            yield translated
+                        break
                     client_chunk = _restore_requested_model_in_sse_frame(chunk, requested_model)
                     for translated in translator.feed(client_chunk):
                         yield translated
@@ -2547,6 +2559,8 @@ async def proxy_responses(
             finally:
                 accumulator.result()
                 _emit_stream_outcome(request, accumulator, finished, key.user_id, key.id, chosen_id, chosen_fallback_id, response_status)
+                if rejected_for:
+                    _reject_over_limit(request, key, input_limit, rejected_for, chosen_id, chosen_fallback_id)
                 # Persist observed usage before asynchronous transport cleanup.
                 try:
                     captured = _billed(accumulator.result(), response)
@@ -2641,6 +2655,7 @@ async def proxy_responses(
         )
         finished = False
         pool_exhausted = False
+        rejected_for = None
         active_response = response
         active_account = chosen_id
         try:
@@ -2648,6 +2663,12 @@ async def proxy_responses(
                 try:
                     async for chunk in _iter_sanitized_sse(active_response):
                         accumulator.feed(chunk)
+                        # Usage arrives with the final event; fail the request in its place.
+                        if input_limit and accumulator.usage.input_tokens > input_limit:
+                            rejected_for = accumulator.usage.input_tokens
+                            message = _input_limit_message(input_limit, rejected_for)
+                            yield _terminal_failure_frame(request_id, accumulator, "context_length_exceeded", message)
+                            break
                         yield _restore_requested_model_in_sse_frame(chunk, requested_model)
                     finished = True
                     break
@@ -2811,6 +2832,8 @@ async def proxy_responses(
             _emit_stream_outcome(
                 request, accumulator, finished, key.user_id, key.id, chosen_id, chosen_fallback_id, response_status, pool_exhausted=pool_exhausted
             )
+            if rejected_for:
+                _reject_over_limit(request, key, input_limit, rejected_for, chosen_id, chosen_fallback_id)
             # Persist observed usage before asynchronous transport cleanup.
             try:
                 captured_usage = _billed(accumulator.result(), response)
